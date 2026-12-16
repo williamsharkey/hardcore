@@ -1021,7 +1021,7 @@ static Tab *wb_new_tab(const char *address, int parent, int native, const char *
     activate(at);
     return tb;
 }
-static void mac_browser_open_url(const char *url) { wb_new_tab(url, active_tab() ? active_tab()->id : 0, 0, NULL); }
+static void mac_browser_open_url(const char *url) { wb_new_tab(url, active_tab() ? active_tab()->id : 0, 1, NULL); }
 static void mac_browser_open_welcome(void) { mac_browser_open_url("hardcore:welcome"); }
 
 /* The active browser tab gets its page; every one shows or stops its screencast. */

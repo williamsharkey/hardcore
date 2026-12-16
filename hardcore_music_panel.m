@@ -117,7 +117,7 @@ static void mac_music_action(int hit,int x) {
     else if(hit==MUSIC_NEXT)mac_music_next(1);
     else if(hit==MUSIC_STOP)mac_music_stop();
     else if(hit==MUSIC_REFRESH)mac_music_load();
-    else if(hit==MUSIC_SITE)mac_browser_new(@"https://musicforprogramming.net/",0,0);
+    else if(hit==MUSIC_SITE)mac_browser_new(@"https://musicforprogramming.net/",0,1);
     else if(hit==MUSIC_PAGE_UP)mac_music_scroll(-mac_music_capacity());
     else if(hit==MUSIC_PAGE_DOWN)mac_music_scroll(mac_music_capacity());
     else if(hit>=MUSIC_ITEM)mac_music_select(hit-MUSIC_ITEM,1);

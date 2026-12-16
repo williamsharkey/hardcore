@@ -94,6 +94,7 @@ static void mac_browser_action(Tab *tb, int action);
 static void mac_browser_focus(int direction);
 static void mac_browser_enter(void);
 static void mac_browser_edit(SEL action, id sender);
+#define BROWSER_HEADER_ROWS 3
 static int mac_browser_title_height(void);
 static int mac_browser_nav_editing(void);
 static int mac_browser_page_rows(Tab *tb);
@@ -1463,14 +1464,18 @@ static int mac_title_native_height(void) {
 }
 static int mac_browser_nav_height(void) { return g_grid_on?0:mac_browser_title_height(); }
 static int mac_browser_nav_contains(int x,int y) {
+    int h = mac_browser_nav_height();
+    if (!h) return 0;
     int w = sidebar_x();
-    return x>=0 && x<w && y>=0 && y<mac_browser_nav_height();
+    return x>=0 && x<w && y>=0 && y<h;
 }
 static void mac_browser_nav_hover_at(int x,int y) {
-    int hover=!g_chrome_drag && g_tv_drag_slot<0 && !over_chrome(x,y) && !g_sel_drag && !g_sb_drag && !g_browser_native_drag && mac_browser_nav_contains(x,y);
-    if(!g_grid_on && mac_browser_nav_editing() && !g_chrome_drag && g_tv_drag_slot<0)hover=1;
-    if(hover==g_browser_nav_hover)return;
-    g_browser_nav_hover=hover;plat_invalidate();
+    (void)x; (void)y;
+    Tab *tb = active_tab();
+    int visible = !g_grid_on && !chrome_preview_active() && tb && tb->kind == TK_BROWSER;
+    if (visible == g_browser_nav_hover) return;
+    g_browser_nav_hover = visible;
+    plat_invalidate();
 }
 
 static NSRect mac_title_button_rect(int i) {
@@ -1482,11 +1487,18 @@ static NSRect mac_title_button_rect(int i) {
 }
 static int plat_lights_bottom(void) { return 0; }
 static void mac_browser_render_nav_overlay(void) {
-    if(!g_browser_nav_hover || g_grid_on || g_sel_drag || g_sb_drag || g_chrome_drag || g_tv_drag_slot>=0)return;
-    int w = sidebar_x(), clip = g_clip_w;
-    g_clip_w = w;
-    fill_rect(0, 0, w, mac_browser_nav_height(), BAR_BG, .91f);
-    g_clip_w = clip; mac_browser_draw_nav();
+    Tab *tb = active_tab();
+    if (g_grid_on || chrome_preview_active() || !tb || tb->kind != TK_BROWSER) return;
+    UI_FONT;
+    int w = sidebar_x(), win_w, win_h;
+    plat_client_size(&win_w, &win_h);
+    int clip_w = g_clip_w, clip_h = g_clip_h;
+    g_clip_w = w; g_clip_h = win_h;
+    fill_rect(0, 0, (float)w, (float)(BROWSER_HEADER_ROWS * CH), BAR_BG, 1);
+    mac_browser_draw_nav();
+    fill_rect(0, (float)(BROWSER_HEADER_ROWS * CH), (float)w, (float)(BROWSER_HEADER_ROWS * CH + 1), g_look.dim, 1);
+    g_clip_w = clip_w; g_clip_h = clip_h;
+    UI_DONE;
 }
 
 /* ── clipboard, drops, links ───────────────────────────────────────── */
@@ -2044,14 +2056,14 @@ static NSEvent *mac_title_event(NSEvent *e) {
                 if([e type]==NSEventTypeMouseMoved || [e type]==NSEventTypeMouseEntered)
                     mac_pointer_cursor_at(x,y,[e modifierFlags]);
                 if (!g_grid_on && tb && tb->kind==TK_BROWSER && tb->browser_native && !g_sel_drag) {
-                    int before=chrome_hovered() || chrome_any_tv_hovered();
+                    int before=chrome_hovered() || chrome_any_tv_hovered() || mac_browser_nav_contains(g_mouse_x, g_mouse_y);
                     g_mouse_x=x; g_mouse_y=y;
                     NSSize bounds=[g_view bounds].size;CGFloat scale=[g_win backingScaleFactor];
                     if([e type]==NSEventTypeMouseExited && (x<0 || y<0 || x>=bounds.width*scale || y>=bounds.height*scale)) {
                         mac_cutie_blur();chrome_preview_cancel();g_mouse_x=g_mouse_y=-1;
                     } else if([e type]==NSEventTypeMouseMoved || [e type]==NSEventTypeMouseEntered)
                         chrome_preview_pointer(x,y);
-                    int after=chrome_hovered() || chrome_any_tv_hovered();
+                    int after=chrome_hovered() || chrome_any_tv_hovered() || mac_browser_nav_contains(x, y);
                     if(before || after){settings_point();plat_invalidate();}
                 }
             } else if ([e type] == NSEventTypeMouseMoved || [e type] == NSEventTypeLeftMouseDown) {
@@ -3366,8 +3378,7 @@ static void ctl_line(char *s) {
                 else if(kind==NSEventTypeRightMouseUp)[g_view rightMouseUp:e];
                 else if(kind==NSEventTypeOtherMouseDown)[g_view otherMouseDown:e];
                 else if(kind==NSEventTypeOtherMouseUp)[g_view otherMouseUp:e];
-                else if (kind == NSEventTypeLeftMouseDown && hit != HIT_BAR &&
-                    (!mac_browser_nav_contains(x, y) || hit != HIT_NONE)) [g_view mouseDown:e];
+                else if (kind == NSEventTypeLeftMouseDown && hit != HIT_BAR) [g_view mouseDown:e];
                 else if (kind == NSEventTypeLeftMouseDragged) [g_view mouseDragged:e];
                 else if (kind == NSEventTypeLeftMouseUp) [g_view mouseUp:e];
             }

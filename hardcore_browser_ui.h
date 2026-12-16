@@ -1,26 +1,60 @@
-/* Browser chrome is drawn and hit-tested in character coordinates. */
-typedef struct { int back,forward,url,urlWidth,go,close,add,mode,controlsRow,urlRow,rows; } BrowserNav;
-static BrowserNav browser_nav_geometry(int cols,int lights,int baseRows) {
-    BrowserNav n={0};int start=lights;
-    if(cols<70){start=0;n.controlsRow=baseRows;n.urlRow=baseRows+1;}
-    n.back=start;n.forward=start+3;
-    n.close=cols-14;n.add=cols-11;n.mode=cols-8;
-    n.url=cols<70 ? 1 : start+6;n.go=cols<70 ? cols-5 : cols-18;
-    n.urlWidth=n.go-n.url-1;n.rows=MAX(baseRows,n.urlRow+1);
+/* Constant 3-row browser header aligned with the 3-row right sidebar header
+   so their horizontal rules meet the vertical sidebar line in a 4-point junction. */
+typedef struct {
+    int back, forward, reload;
+    int url, urlWidth, go;
+    int titleCol, titleWidth, statusCol, statusWidth;
+    int modeNormal, modeNormalW, modeTui, modeTuiW;
+    int add, addW, inspect, inspectW, close, closeW;
+    int controlsRow, urlRow, rows;
+} BrowserNav;
+static BrowserNav browser_nav_geometry(int cols, int lights, int baseRows) {
+    BrowserNav n = {0};
+    (void)lights; (void)baseRows;
+    if (cols < 10) cols = 10;
+    n.rows = BROWSER_HEADER_ROWS;
+    n.urlRow = 0;
+    n.controlsRow = 2;
+    /* Row 0: navigation + URL box + Go */
+    if (cols >= 28) {
+        n.back = 1; n.forward = 5; n.reload = 9;
+        n.go = cols - 5;
+        n.url = 14;
+        n.urlWidth = MAX(4, n.go - 1 - n.url);
+    } else {
+        n.back = 0; n.forward = 3; n.reload = 6;
+        n.go = MAX(10, cols - 4);
+        n.url = 10;
+        n.urlWidth = MAX(1, n.go - 1 - n.url);
+    }
+    /* Row 1: page title + right-aligned engine/status */
+    n.titleCol = 1;
+    n.statusWidth = cols >= 44 ? 10 : 0;
+    n.statusCol = n.statusWidth ? cols - 1 - n.statusWidth : cols;
+    n.titleWidth = MAX(1, (n.statusWidth ? n.statusCol - 2 : cols - 1) - n.titleCol);
+    /* Row 2: Normal / TUI toggle + quick actions + close */
+    n.modeNormal = 1; n.modeNormalW = 8;
+    n.modeTui = 10; n.modeTuiW = 5;
+    n.closeW = cols >= 38 ? 7 : 3;
+    n.close = MAX(n.modeTui + n.modeTuiW + 1, cols - 1 - n.closeW);
+    n.add = 17; n.addW = (n.add + 6 < n.close) ? 6 : 0;
+    n.inspect = 24; n.inspectW = (n.inspect + 9 < n.close) ? 9 : 0;
     return n;
 }
 static BrowserNav browser_nav(void) {
-    int w,h;plat_client_size(&w,&h);
-    return browser_nav_geometry(MAX(10,w/CW),0,1);
+    int w = sidebar_x();
+    return browser_nav_geometry(MAX(10, w / CW), 0, BROWSER_HEADER_ROWS);
 }
 static int mac_browser_title_height(void) {
-    if(!browser_for(active_tab()))return 0;
-    return browser_nav().rows*CH;
+    Tab *tb = active_tab();
+    if (!tb || tb->kind != TK_BROWSER) return 0;
+    return BROWSER_HEADER_ROWS * CH;
 }
-static int mac_browser_nav_editing(void) { HCBrowser *b=browser_for(active_tab());return b && b->editKind==1; }
+static int mac_browser_nav_editing(void) { HCBrowser *b = browser_for(active_tab()); return b && b->editKind == 1; }
 static int mac_browser_page_rows(Tab *tb) {
-    HCBrowser *b=browser_for(tb);if(!b || !b->inspectOpen)return tb ? tb->t.rows : 0;
-    return MAX(3,tb->t.rows-MAX(5,tb->t.rows/3));
+    HCBrowser *b = browser_for(tb);
+    if (!b || !b->inspectOpen) return tb ? tb->t.rows : 0;
+    return MAX(BROWSER_HEADER_ROWS + 3, tb->t.rows - MAX(5, tb->t.rows / 3));
 }
 static void browser_ui_text(NSString *text,int x,int y,int width,uint32_t color) {
     if(width<1 || y<0)return;wchar_t chars[4096];utf8_to_wide(text.UTF8String ?: "",chars,4096);
@@ -82,7 +116,7 @@ static void mac_browser_begin_control(Tab *tb,int node,int revision,int document
     [b evaluate:code completion:nil];
 }
 static void mac_browser_address_grid(void) {
-    Tab *tb=active_tab();if(!tb || tb->kind!=TK_BROWSER)tb=mac_browser_new(@"hardcore:welcome",tb ? tb->id : 0,0);
+    Tab *tb=active_tab();if(!tb || tb->kind!=TK_BROWSER)tb=mac_browser_new(@"hardcore:welcome",tb ? tb->id : 0,1);
     HCBrowser *b=browser_for(tb);if(b)browser_ui_begin_edit(b,1,[NSString stringWithUTF8String:tb->browser_url]);
 }
 static int mac_browser_insert(NSString *text) {
@@ -142,7 +176,7 @@ static void browser_ui_menu_choose(HCBrowser *b,int at) {
     if(kind==2){browser_ui_eval_value(b,node,rev,b->epoch,browser_string(item[@"value"]));return;}
     switch([item[@"op"] intValue]) {
     case 1:set_clipboard_utf8(url.UTF8String,(int)[url lengthOfBytesUsingEncoding:NSUTF8StringEncoding]);break;
-    case 2:if(browser_url(url))mac_browser_new(url,active_tab()->parent_id,0);break;
+    case 2:if(browser_url(url))mac_browser_new(url,active_tab()->parent_id,1);break;
     case 3:
         if(active_tab()->browser_native){
             int identity=b->tabID;
@@ -214,19 +248,42 @@ static int mac_browser_ui_mouse(int mx,int my) {
         }
         plat_invalidate();return 1;
     }
-    if(g_browser_nav_hover) {
-        BrowserNav n=browser_nav();
-        if(row==n.controlsRow) {
-            if(col>=n.back && col<n.back+3){mac_browser_command(1);return 1;}
-            if(col>=n.forward && col<n.forward+3){mac_browser_command(2);return 1;}
-            if(col>=n.close && col<n.close+3){close_tab(g_active);return 1;}
-            if(col>=n.add && col<n.add+3){mac_browser_open_welcome();return 1;}
-            if(col>=n.mode && col<n.mode+8){mac_browser_command(0);return 1;}
+    if (mac_browser_nav_contains(mx, my)) {
+        BrowserNav n = browser_nav();
+        if (row == n.urlRow) {
+            if (col >= n.back && col < n.back + 3) { mac_browser_command(1); return 1; }
+            if (col >= n.forward && col < n.forward + 3) { mac_browser_command(2); return 1; }
+            if (col >= n.reload && col < n.reload + 3) { mac_browser_command(3); return 1; }
+            if (col >= n.url - 1 && col < n.go - 1) {
+                if (b->editKind == 1) { b->editCaret = MIN((int)b->editText.length, b->editViewStart + MAX(0, col - n.url)); b->editAll = 0; plat_invalidate(); }
+                else mac_browser_address_grid();
+                return 1;
+            }
+            if (col >= n.go && col < n.go + 4) {
+                if (b->editKind == 1) browser_ui_commit(b);
+                else mac_browser_command(3);
+                return 1;
+            }
         }
-        if(row==n.urlRow && col>=n.url-1 && col<n.go){
-            if(b->editKind==1){b->editCaret=MIN((int)b->editText.length,b->editViewStart+MAX(0,col-n.url));b->editAll=0;plat_invalidate();}
-            else mac_browser_address_grid();return 1;}
-        if(row==n.urlRow && col>=n.go && col<n.go+4){if(b->editKind==1)browser_ui_commit(b);else [b load:[NSString stringWithUTF8String:tb->browser_url]];return 1;}
+        if (row == n.controlsRow) {
+            if (col >= n.modeNormal && col < n.modeNormal + n.modeNormalW) {
+                if (!tb->browser_native) mac_browser_command(0);
+                return 1;
+            }
+            if (col >= n.modeTui && col < n.modeTui + n.modeTuiW) {
+                if (tb->browser_native) mac_browser_command(0);
+                return 1;
+            }
+            if (n.addW && col >= n.add && col < n.add + n.addW) { mac_browser_open_welcome(); return 1; }
+            if (n.inspectW && col >= n.inspect && col < n.inspect + n.inspectW) {
+                if (b->inspectOpen) { b->inspectOpen = 0; b->dirty = 1; mac_browser_resize(tb); plat_invalidate(); }
+                else { b->inspectOpen = 1; b->dirty = 1; mac_browser_resize(tb); if (!b->inspection) browser_inspect_request(b, 1); plat_invalidate(); }
+                return 1;
+            }
+            if (col >= n.close && col < n.close + n.closeW) { close_tab(g_active); return 1; }
+        }
+        if (b->editKind == 1) { browser_ui_end_edit(b); if (tb->browser_native) mac_browser_sync(); }
+        return 1;
     }
     if(b->editKind && b->editKind!=1) {
         if(col>=b->editX && col<b->editX+b->editWidth && row>=b->editY && row<b->editY+b->editHeight) {
@@ -238,7 +295,7 @@ static int mac_browser_ui_mouse(int mx,int my) {
         }
         browser_ui_end_edit(b);
     }
-    if(b->editKind==1 && !mac_browser_nav_contains(mx,my)){browser_ui_end_edit(b);mac_browser_nav_hover_at(mx,my);}
+    if(b->editKind==1 && !mac_browser_nav_contains(mx,my)){browser_ui_end_edit(b);if(tb->browser_native)mac_browser_sync();}
     return 0;
 }
 static int mac_browser_ui_contains(int mx,int my) {
@@ -283,21 +340,78 @@ static void browser_ui_draw_editor(HCBrowser *b,int x,int y,int width,int height
     fill_rect((x+dx)*CW,(y+dy)*CH,(x+dx)*CW+1,(y+dy+1)*CH,AMBER,1);
 }
 
+static void browser_nav_outline(int col, int width, int row, uint32_t color, float alpha) {
+    float x = (float)(col * CW - 1), right = (float)((col + width) * CW);
+    float y = (float)(row * CH), bottom = (float)((row + 1) * CH);
+    fill_rect(x, y, right, y + 1, color, alpha);
+    fill_rect(x, bottom - 1, right, bottom, color, alpha);
+    fill_rect(x, y, x + 1, bottom, color, alpha);
+    fill_rect(right - 1, y, right, bottom, color, alpha);
+}
+static int browser_nav_hovered(int col, int width, int row) {
+    return g_mouse_x >= 0 && g_mouse_y >= 0 && mac_browser_nav_contains(g_mouse_x, g_mouse_y) &&
+           g_mouse_y / CH == row && g_mouse_x / CW >= col && g_mouse_x / CW < col + width;
+}
+static void browser_nav_button(NSString *label, int col, int width, int row, uint32_t color, int outlined, uint32_t hoverColor) {
+    int hovered = browser_nav_hovered(col, width, row);
+    if (hovered) fill_rect((float)(col * CW), (float)(row * CH), (float)((col + width) * CW), (float)((row + 1) * CH), TAB_HOVER, 1);
+    if (outlined) browser_nav_outline(col, width, row, g_look.dim, .45f);
+    browser_ui_text(label, col, row, width, hovered ? hoverColor : color);
+}
 static void mac_browser_draw_nav(void) {
-    /* A preview has no interactive browser toolbar or edit cursor. Its
-       real tab keeps its own responder and draft until a deliberate click. */
-    if(chrome_preview_active())return;
-    Tab *tb=active_tab();HCBrowser *b=browser_for(tb);if(!b || !g_browser_nav_hover)return;
-    BrowserNav n=browser_nav();
-    browser_ui_text(@"[←]",n.back,n.controlsRow,3,[b canGoBack] ? DEF_FG : g_look.dim);
-    browser_ui_text(@"[→]",n.forward,n.controlsRow,3,[b canGoForward] ? DEF_FG : g_look.dim);
-    browser_ui_text(@"[×]",n.close,n.controlsRow,3,DEF_FG);browser_ui_text(@"[+]",n.add,n.controlsRow,3,DEF_FG);
-    browser_ui_text(tb->browser_native ? @"[Native]" : @"[ Mono ]",n.mode,n.controlsRow,8,AMBER);
-    browser_ui_text(@"│",n.url-1,n.urlRow,1,g_look.dim);browser_ui_text(@"│",n.go-1,n.urlRow,1,g_look.dim);
-    if(b->editKind==1)browser_ui_draw_editor(b,n.url,n.urlRow,n.urlWidth,1);
-    else browser_ui_text([NSString stringWithUTF8String:tb->browser_url],n.url,n.urlRow,n.urlWidth,DEF_FG);
-    browser_ui_text(@"[Go]",n.go,n.urlRow,4,DEF_FG);
-    fill_rect(0,n.rows*CH-1,tb->t.cols*CW,n.rows*CH,g_look.dim,1);
+    /* Constant 3-row browser header matching the sidebar TUI style. */
+    if (chrome_preview_active()) return;
+    Tab *tb = active_tab();
+    HCBrowser *b = browser_for(tb);
+    if (!tb || tb->kind != TK_BROWSER) return;
+    BrowserNav n = browser_nav();
+
+    /* Row 0: Back, Forward, Reload, Location Bar, Go */
+    int canBack = b && [b canGoBack], canFwd = b && [b canGoForward];
+    browser_nav_button(@" ← ", n.back, 3, n.urlRow, canBack ? g_look.detail : g_look.dim, 0, canBack ? g_look.text : g_look.dim);
+    browser_nav_button(@" → ", n.forward, 3, n.urlRow, canFwd ? g_look.detail : g_look.dim, 0, canFwd ? g_look.text : g_look.dim);
+    browser_nav_button(@" ↻ ", n.reload, 3, n.urlRow, g_look.detail, 0, g_look.text);
+
+    int boxLeft = (n.url - 1) * CW, boxRight = (n.go - 1) * CW;
+    int urlHover = g_mouse_x >= boxLeft && g_mouse_x < boxRight && g_mouse_y >= 0 && g_mouse_y < CH;
+    int editing = b && b->editKind == 1;
+    fill_rect((float)boxLeft, 1, (float)boxRight, (float)(CH - 1), DEF_BG, 1);
+    uint32_t boxColor = editing ? AMBER : g_look.dim;
+    float boxAlpha = editing ? .85f : urlHover ? .75f : .45f;
+    fill_rect((float)boxLeft, 1, (float)boxRight, 2, boxColor, boxAlpha);
+    fill_rect((float)boxLeft, (float)(CH - 2), (float)boxRight, (float)(CH - 1), boxColor, boxAlpha);
+    fill_rect((float)boxLeft, 1, (float)(boxLeft + 1), (float)(CH - 1), boxColor, boxAlpha);
+    fill_rect((float)(boxRight - 1), 1, (float)boxRight, (float)(CH - 1), boxColor, boxAlpha);
+    if (editing) browser_ui_draw_editor(b, n.url, n.urlRow, n.urlWidth, 1);
+    else {
+        NSString *url = [NSString stringWithUTF8String:tb->browser_url] ?: @"";
+        browser_ui_text(url, n.url, n.urlRow, n.urlWidth, [url isEqual:@"hardcore:welcome"] ? g_look.text_lo : g_look.text);
+    }
+    browser_nav_button(@" Go ", n.go, 4, n.urlRow, g_look.detail, 1, g_look.text);
+
+    /* Row 1: Page Title + Engine / Status */
+    NSString *title = browser_page_title(tb);
+    if (!title.length && tb->browser_site[0]) title = [NSString stringWithUTF8String:tb->browser_site];
+    if (!title.length) title = [NSString stringWithUTF8String:tb->browser_url] ?: @"Browser";
+    browser_ui_text(title, n.titleCol, 1, n.titleWidth, g_look.text_lo);
+    if (n.statusWidth > 0) {
+        int connecting = b && b->chrome && (!b->chromeStarted || !b->chrome->ready);
+        NSString *status = connecting ? @"Connecting" : (b && b->chrome) ? @"Chrome" : @"WebKit";
+        int len = (int)status.length;
+        int col = n.statusCol + MAX(0, n.statusWidth - len);
+        browser_ui_text(status, col, 1, n.statusWidth, connecting ? AMBER : g_look.dim);
+    }
+
+    /* Row 2: View Mode Toggle (Normal default / TUI converted) + Actions + Close */
+    int native = tb->browser_native;
+    browser_nav_button(@" Normal ", n.modeNormal, n.modeNormalW, n.controlsRow, native ? AMBER : g_look.detail, native, g_look.text);
+    browser_nav_button(@" TUI ", n.modeTui, n.modeTuiW, n.controlsRow, !native ? AMBER : g_look.detail, !native, g_look.text);
+    if (n.addW) browser_nav_button(@" +www ", n.add, n.addW, n.controlsRow, g_look.detail, 0, g_look.text);
+    if (n.inspectW) {
+        int open = b && b->inspectOpen;
+        browser_nav_button(@" inspect ", n.inspect, n.inspectW, n.controlsRow, open ? AMBER : g_look.detail, open, g_look.text);
+    }
+    browser_nav_button(n.closeW >= 7 ? @"close ×" : @" × ", n.close, n.closeW, n.controlsRow, g_look.detail, 0, g_look.red);
 }
 static void mac_browser_draw_overlay(void) {
     /* The cached page uses the full preview grid; inspector/edit/menu state
@@ -336,9 +450,9 @@ static void mac_browser_draw_overlay(void) {
 }
 static int mac_browser_hover_link(void) {
     if(chrome_preview_active())return 0;
-    Tab *tb=active_tab();HCBrowser *b=browser_for(tb);if(!b || tb->browser_native || g_browser_nav_hover || b->menuKind || b->editKind || over_chrome(g_mouse_x,g_mouse_y))return 0;
+    Tab *tb=active_tab();HCBrowser *b=browser_for(tb);if(!b || tb->browser_native || b->menuKind || b->editKind || over_chrome(g_mouse_x,g_mouse_y))return 0;
     int x=g_mouse_x/CW,y=g_mouse_y/CH;
-    if(g_mouse_x<0 || g_mouse_y<0 || x>=tb->t.cols || y>=b->pageRows)return 0;
+    if(g_mouse_x<0 || g_mouse_y<0 || x>=tb->t.cols || y<BROWSER_HEADER_ROWS || y>=b->pageRows)return 0;
     return tb->t.row[0][y][x].link;
 }
 static void mac_browser_draw_tile(Tab *tb,const Cell *cell,int x,int y) {
@@ -373,7 +487,7 @@ static int mac_browser_copy_edit(void) {
 static void mac_browser_context(int mx,int my) {
     Tab *tb=active_tab();HCBrowser *b=browser_for(tb);if(!b)return;
     mac_browser_prepare(tb);int x=mx/CW,y=my/CH;
-    if(x<0 || x>=tb->t.cols || y<0 || y>=mac_browser_page_rows(tb))return;
+    if(x<0 || x>=tb->t.cols || y<BROWSER_HEADER_ROWS || y>=mac_browser_page_rows(tb))return;
     int node=b->nodeGrid && !tb->browser_native ? b->nodeGrid[y*tb->t.cols+x] : 0;
     int link=tb->browser_native ? 0 : tb->t.row[0][y][x].link;
     browser_context_target(mx,my,node,link);
@@ -402,11 +516,14 @@ static int mac_browser_ui_move(int mx,int my) {
         if(col>b->menuX && col<b->menuX+b->menuWidth-1 && row>b->menuY && row<=b->menuY+cap && at>=0 && at<(int)b->menuItems.count){b->menuSelected=at;plat_invalidate();}
         [[NSCursor arrowCursor] set];return 1;
     }
-    if(g_browser_nav_hover && mac_browser_nav_contains(mx,my)){
-        BrowserNav nav=browser_nav();
-        if(row==nav.urlRow && col>=nav.url && col<nav.go-1)[[NSCursor IBeamCursor] set];
-        else if((row==nav.controlsRow && ((col>=nav.back && col<nav.forward+3) || col>=nav.close)) || (row==nav.urlRow && col>=nav.go && col<nav.go+4))[[NSCursor pointingHandCursor] set];
+    if (mac_browser_nav_contains(mx, my)) {
+        BrowserNav nav = browser_nav();
+        if (row == nav.urlRow && col >= nav.url - 1 && col < nav.go - 1) [[NSCursor IBeamCursor] set];
+        else if ((row == nav.urlRow && ((col >= nav.back && col < nav.back + 3) || (col >= nav.forward && col < nav.forward + 3) || (col >= nav.reload && col < nav.reload + 3) || (col >= nav.go && col < nav.go + 4))) ||
+                 (row == nav.controlsRow && ((col >= nav.modeNormal && col < nav.modeNormal + nav.modeNormalW) || (col >= nav.modeTui && col < nav.modeTui + nav.modeTuiW) || (nav.addW && col >= nav.add && col < nav.add + nav.addW) || (nav.inspectW && col >= nav.inspect && col < nav.inspect + nav.inspectW) || (col >= nav.close && col < nav.close + nav.closeW))))
+            [[NSCursor pointingHandCursor] set];
         else [[NSCursor arrowCursor] set];
+        plat_invalidate();
         return 1;
     }
     if(b->editKind>1 && col>=b->editX && col<b->editX+b->editWidth && row>=b->editY && row<b->editY+b->editHeight){[[NSCursor IBeamCursor] set];return 1;}

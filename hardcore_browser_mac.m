@@ -127,6 +127,9 @@ static void mac_browser_edit(SEL action, id sender) {
     /* The embedded browser surface owns native selection and text editing. */
     if ([g_win firstResponder]!=(NSResponder *)g_view) [NSApp sendAction:action to:nil from:sender];
 }
+#ifndef BROWSER_HEADER_ROWS
+#define BROWSER_HEADER_ROWS 3
+#endif
 static Tab *mac_browser_new(NSString *url, int parent, int native);
 static Tab *mac_browser_new_document(NSString *address,int parent,int native,Class browserClass,NSString *targetID);
 static HCBrowser *browser_for(Tab *tb) { return tb && tb->kind == TK_BROWSER ? (HCBrowser *)tb->browser : nil; }
@@ -274,6 +277,8 @@ static void browser_decode(HCBrowser *b, NSDictionary *snapshot) {
     if (scale < 1) scale = 1;
     CGFloat right = sidebar_x() / scale;
     if (right > 0 && right < bounds.size.width) bounds.size.width = right;
+    CGFloat top = (BROWSER_HEADER_ROWS * cell_h(g_font) + 1) / scale;
+    if (top > 0 && top < bounds.size.height) bounds.size.height -= top;
     return bounds;
 }
 - (void)prepareNative { [chromeView refresh]; }
@@ -387,7 +392,7 @@ static void browser_decode(HCBrowser *b, NSDictionary *snapshot) {
         return self;
     }
     WKWebViewConfiguration *config=[self configuration];
-    web=[[WKWebView alloc] initWithFrame:[g_browser_root bounds] configuration:config];
+    web=[[WKWebView alloc] initWithFrame:[self contentRect:[g_browser_root bounds]] configuration:config];
     web.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
     web.navigationDelegate=self; web.UIDelegate=self;
     [g_browser_root addSubview:web positioned:NSWindowBelow relativeTo:g_view];
@@ -395,7 +400,7 @@ static void browser_decode(HCBrowser *b, NSDictionary *snapshot) {
 }
 - (void)createChrome {
     epoch++;projectSerial++;requesting=changedAgain=0;
-    NSRect frame=chromeView ? chromeView.frame : [g_browser_root bounds];
+    NSRect frame=[self contentRect:[g_browser_root bounds]];
     [chromeView setRendering:NO];[chromeView removeFromSuperview];[chromeView release];chromeView=nil;
     [chrome close];[chrome release];chrome=nil;
     int identity=tabID;
@@ -593,7 +598,12 @@ static void mac_browser_sync(void) {
             [browser_for(tb) load:browser_url([NSString stringWithUTF8String:tb->browser_url]) ?: @"hardcore:welcome"];
         }
         HCBrowser *b=browser_for(tb);
-        if (b) { [b documentView].hidden=g_grid_on || tb!=active;[b showNative:!g_grid_on && tb==active && tb->browser_native];if (tb==active) b->dirty=1; }
+        if (b) {
+            [b documentView].hidden=g_grid_on || tb!=active;
+            if (!g_grid_on && tb==active) mac_browser_resize(tb);
+            [b showNative:!g_grid_on && tb==active && tb->browser_native];
+            if (tb==active) b->dirty=1;
+        }
     }
     BOOL native=!g_grid_on && active && active->kind==TK_BROWSER && active->browser_native;
     g_layer.opaque=!native;
@@ -619,12 +629,22 @@ static void mac_browser_prepare(Tab *tb) {
     HCBrowser *b=browser_for(tb); if (!b) return;
     if(tb->browser_native && !preview){[b prepareNative];return;}
     tab_layout();
-    int cols=tb->t.cols, rows=preview ? tb->t.rows : mac_browser_page_rows(tb), x=sidebar_x()/CW, y=g_chrome.top;
-    b->pageRows=rows;
-    int height=0, side=1;
+    int header = (preview || g_grid_on) ? 0 : BROWSER_HEADER_ROWS;
+    int cols = tb->t.cols, endRow = preview ? tb->t.rows : mac_browser_page_rows(tb);
+    int rows = MAX(1, endRow - header), x = sidebar_x() / CW, y = g_chrome.top;
+    b->pageRows = endRow;
+    int height = 0, side = 1;
     if (!b->dirty && b->lastCols==cols && b->lastRows==rows && b->lastX==x && b->lastY==y && b->lastHeight==height && b->lastSide==side && b->lastPreview==preview) return;
-    Cell *cells=calloc((size_t)cols*rows,sizeof(Cell)); if (!cells) return;
-    if(b->nodeCols!=cols || b->nodeRows!=rows){free(b->nodeGrid);b->nodeGrid=calloc((size_t)cols*rows,sizeof(uint16_t));b->nodeCols=cols;b->nodeRows=rows;}
+    Cell *cells = calloc((size_t)cols * rows, sizeof(Cell)); if (!cells) return;
+    uint16_t *pageNodes = calloc((size_t)cols * rows, sizeof(uint16_t));
+    if (!pageNodes) { free(cells); return; }
+    if (b->nodeCols != cols || b->nodeRows != tb->t.rows) {
+        free(b->nodeGrid);
+        b->nodeGrid = calloc((size_t)cols * tb->t.rows, sizeof(uint16_t));
+        b->nodeCols = cols; b->nodeRows = tb->t.rows;
+    } else if (b->nodeGrid) {
+        memset(b->nodeGrid, 0, (size_t)cols * tb->t.rows * sizeof(uint16_t));
+    }
     for(int i=0;i<b->blockCount;i++)for(int j=0;j<b->blocks[i].count;j++)if(b->blocks[i].cells[j].wflag&BROWSER_IMAGE) {
         Cell *c=b->blocks[i].cells+j;int id=c->ch;
         if(id>0 && id<=(int)b->images.count){HCBrowserImage *image=b->images[id-1];
@@ -632,21 +652,26 @@ static void mac_browser_prepare(Tab *tb) {
             c->fg=(uint32_t)w;c->bg=(uint32_t)h;}
     }
     int scroll=b->scroll;
-    b->total=browser_grid_layout_nodes(b->blocks,b->blockCount,cells,b->nodeGrid,cols,rows,scroll,side,x,y,SB_COLS,height);
+    b->total=browser_grid_layout_nodes(b->blocks,b->blockCount,cells,pageNodes,cols,rows,scroll,side,x,y,SB_COLS,height);
     int limit=MAX(0,b->total-rows);
     if (scroll>limit) {
         scroll=limit;
         if(!preview)b->scroll=scroll;
-        b->total=browser_grid_layout_nodes(b->blocks,b->blockCount,cells,b->nodeGrid,cols,rows,scroll,side,x,y,SB_COLS,height);
+        b->total=browser_grid_layout_nodes(b->blocks,b->blockCount,cells,pageNodes,cols,rows,scroll,side,x,y,SB_COLS,height);
     }
     if (b->focusedAction) for (int i=0;i<cols*rows;i++) if (cells[i].link==b->focusedAction && !(cells[i].wflag&BROWSER_IMAGE)) cells[i].attr|=A_INV;
-    for (int row=0;row<rows;row++) {
-        memcpy(tb->t.row[0][row],cells+row*cols,(size_t)cols*sizeof(Cell));
-        tb->t.rlen[0][row]=cols;
+    for (int row=0;row<header && row<tb->t.rows;row++) {
+        memset(tb->t.row[0][row],0,(size_t)cols*sizeof(Cell));
+        tb->t.rlen[0][row]=0;
     }
-    for(int row=rows;row<tb->t.rows;row++){memset(tb->t.row[0][row],0,(size_t)cols*sizeof(Cell));tb->t.rlen[0][row]=0;}
+    for (int row=0;row<rows && header+row<tb->t.rows;row++) {
+        memcpy(tb->t.row[0][header+row],cells+row*cols,(size_t)cols*sizeof(Cell));
+        tb->t.rlen[0][header+row]=cols;
+        if (b->nodeGrid) memcpy(b->nodeGrid+(header+row)*cols,pageNodes+row*cols,(size_t)cols*sizeof(uint16_t));
+    }
+    for(int row=header+rows;row<tb->t.rows;row++){memset(tb->t.row[0][row],0,(size_t)cols*sizeof(Cell));tb->t.rlen[0][row]=0;}
     tb->t.m_cursor_vis=0; tb->t.view=0;
-    free(cells); b->dirty=0; b->lastCols=cols; b->lastRows=rows; b->lastX=x; b->lastY=y; b->lastHeight=height; b->lastSide=side; b->lastPreview=preview;
+    free(pageNodes); free(cells); b->dirty=0; b->lastCols=cols; b->lastRows=rows; b->lastX=x; b->lastY=y; b->lastHeight=height; b->lastSide=side; b->lastPreview=preview;
 }
 static int mac_browser_cutie_generation(Tab *tb) {
     HCBrowser *b=browser_for(tb);return b ? b->cutieGeneration : 0;
@@ -673,7 +698,8 @@ static int mac_browser_cutie_project(Tab *tb,Cell *output,int cols,int rows,int 
 }
 static void mac_browser_scroll(int lines) {
     HCBrowser *b=browser_for(active_tab()); if (!b) return;
-    b->scroll=MAX(0,MIN(MAX(0,b->total-mac_browser_page_rows(active_tab())),b->scroll+lines));
+    int page_h = MAX(1, mac_browser_page_rows(active_tab()) - BROWSER_HEADER_ROWS);
+    b->scroll=MAX(0,MIN(MAX(0,b->total-page_h),b->scroll+lines));
     b->dirty=1; g_sel_on=0; plat_invalidate();
 }
 /* Specialized local documents opt in at creation; ordinary file/web tabs never
@@ -746,8 +772,7 @@ static int browser_anchor_row(HCBrowser *b,int anchor,int cols,int side,int x,in
 static int browser_follow_anchor(Tab *tb,HCBrowser *b,int anchor) {
     if (!anchor || tb->browser_native) return 0;
     tab_layout();
-    int row=browser_anchor_row(b,anchor,tb->t.cols,g_tab_underlay==1 ? 1 : 2,
-        sidebar_x()/CW,g_chrome.top,SB_COLS,g_chrome.bottom-g_chrome.top);
+    int row=browser_anchor_row(b,anchor,tb->t.cols,1,sidebar_x()/CW,g_chrome.top,SB_COLS,0);
     if (row<0) return 0;
     b->scroll=row; b->focusedAction=0; b->dirty=1; g_sel_on=0;
     plat_invalidate(); return 1;
@@ -817,7 +842,7 @@ static NSDictionary *mac_browser_request(NSDictionary *request) {
         if (!url) return @{@"ok":@NO,@"error":@"Use an http(s) URL, local file path, or hardcore:welcome."};
         int parent=[request[@"parent"] respondsToSelector:@selector(intValue)] ? [request[@"parent"] intValue] : 0;
         if (parent && !tab_by_id(parent)) return @{@"ok":@NO,@"error":@"Parent tab does not exist."};
-        tb=mac_browser_new(url,parent,[request[@"mode"] isEqual:@"native"]);
+        tb=mac_browser_new(url,parent,![request[@"mode"] isEqual:@"hardcore"]);
         return tb ? @{@"ok":@YES,@"id":@(tb->id),@"parent":@(tb->parent_id)} : @{@"ok":@NO,@"error":@"Could not create browser tab."};
     }
     if (!tb || tb->kind!=TK_BROWSER) return @{@"ok":@NO,@"error":@"Choose a browser tab ID from browser list."};
@@ -838,7 +863,7 @@ static NSDictionary *mac_browser_request(NSDictionary *request) {
 }
 
 static void mac_browser_open_welcome(void) {
-    mac_browser_new(@"hardcore:welcome",active_tab() ? active_tab()->id : 0,0);
+    mac_browser_new(@"hardcore:welcome",active_tab() ? active_tab()->id : 0,1);
 }
 
 #include "hardcore_browser_ui.h"
@@ -868,8 +893,8 @@ static int browser_unit(FILE *f) {
     mac_browser_metadata(gridTab,@"Tokyo - Wikipedia",@"Wikipedia",nil);tab_label_fit(gridTab,label,256,23);
     failures+=!wcsstr(label,L"Tokyo") || wcsstr(label,L"Ada")!=NULL;
     for(int cols=37;cols<=220;cols++) {
-        BrowserNav nav=browser_nav_geometry(cols,13,2);
-        failures+=nav.urlWidth<4 || nav.go+4>cols || nav.close+3>cols || nav.mode+8>cols || nav.rows<2;
+        BrowserNav nav=browser_nav_geometry(cols,0,BROWSER_HEADER_ROWS);
+        failures+=nav.urlWidth<4 || nav.go+4>cols || nav.close+nav.closeW>cols || nav.modeTui+nav.modeTuiW>cols || nav.rows!=BROWSER_HEADER_ROWS;
     }
     NSString *home=[NSString stringWithUTF8String:(const char *)browser_welcome];
     NSRange marker=[home rangeOfString:@"data:image/png;base64,"];
