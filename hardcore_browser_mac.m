@@ -269,7 +269,13 @@ static void browser_decode(HCBrowser *b, NSDictionary *snapshot) {
 }
 
 @implementation HCBrowser
-- (NSRect)contentRect:(NSRect)bounds { return bounds; }
+- (NSRect)contentRect:(NSRect)bounds {
+    CGFloat scale = g_win ? [g_win backingScaleFactor] : MAX(1, g_scale);
+    if (scale < 1) scale = 1;
+    CGFloat right = sidebar_x() / scale;
+    if (right > 0 && right < bounds.size.width) bounds.size.width = right;
+    return bounds;
+}
 - (void)prepareNative { [chromeView refresh]; }
 - (NSView *)documentView { return chromeView ?: (NSView *)web; }
 - (void)evaluate:(NSString *)code completion:(void (^)(id,NSError *))done {
@@ -615,7 +621,7 @@ static void mac_browser_prepare(Tab *tb) {
     tab_layout();
     int cols=tb->t.cols, rows=preview ? tb->t.rows : mac_browser_page_rows(tb), x=sidebar_x()/CW, y=g_chrome.top;
     b->pageRows=rows;
-    int height=g_chrome.bottom-y, side=g_tab_underlay==1 ? 1 : 2;
+    int height=0, side=1;
     if (!b->dirty && b->lastCols==cols && b->lastRows==rows && b->lastX==x && b->lastY==y && b->lastHeight==height && b->lastSide==side && b->lastPreview==preview) return;
     Cell *cells=calloc((size_t)cols*rows,sizeof(Cell)); if (!cells) return;
     if(b->nodeCols!=cols || b->nodeRows!=rows){free(b->nodeGrid);b->nodeGrid=calloc((size_t)cols*rows,sizeof(uint16_t));b->nodeCols=cols;b->nodeRows=rows;}
@@ -852,7 +858,7 @@ static int browser_unit(FILE *f) {
     gridTab->kind=TK_BROWSER; g_tabs[0]=gridTab; g_ntabs=1; g_active=0;
     for (int side=0;side<3;side++) {
         int cols,rows; g_tab_underlay=side; compute_grid(100*CW,30*CH,&cols,&rows);
-        failures+=term_ox()!=0 || cols!=100 || rows!=30;
+        failures+=term_ox()!=0 || cols!=100-SB_COLS || rows!=30;
     }
     mac_browser_metadata(gridTab,@"Ada Lovelace - Wikipedia",@"Wikipedia",@"https://en.wikipedia.org/wiki/Ada_Lovelace");
     snprintf(gridTab->program,sizeof(gridTab->program),"codex");

@@ -331,7 +331,7 @@ static void chrome_prepare_display_internal(Term *t, int dock_x, int dock_y, int
     int x, y;
     chrome_reflow_free(&g_display);
     g_display_term = NULL;
-    if (!g_tab_underlay || (!g_chrome_reflow && !chrome_tui_active(t)) || t->cols <= SB_COLS + 4 ||
+    if (!g_tab_underlay || !g_chrome_reflow || t->cols <= SB_COLS + 4 ||
         (display_tab() && &display_tab()->t == t && display_tab()->kind == TK_BROWSER)) {
         if (automatic) {
             cm_reset(&g_chrome_motion); g_chrome_motion_alpha = 1;

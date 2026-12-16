@@ -46,9 +46,8 @@ typedef struct {
     int row, col, width, hit;
 } ChromeHeaderControl;
 static const ChromeHeaderControl CHROME_HEADER_CONTROLS[] = {
-    {"move", L"↕ move", 0, 1, 7, HIT_GRIP},
-    {"settings", L"⚙config", 0, 9, 8, HIT_SETTINGS},
-    {"camera", L"cam", 0, 18, 4, HIT_CAMERA},
+    {"settings", L"⚙config", 0, 1, 8, HIT_SETTINGS},
+    {"camera", L"cam", 0, 14, 4, HIT_CAMERA},
     {"caf", L"CAF", 0, 24, 3, HIT_CAF},
     {"term", L"+term", 1, 1, 6, HIT_PLUS},
     {"web", L"+www", 1, 8, 5, HIT_WEB},
@@ -82,13 +81,8 @@ static int chrome_header_hit(int row, int col) {
     return HIT_CHROME_INERT;
 }
 static ChromeLayout g_chrome;
-/* Alternate-screen applications own a fixed grid. Their frame and status
- * lines must not turn the primary menu into an invisible underlay. */
+/* Alternate-screen applications own a fixed grid. */
 static int chrome_tui_active(const Term *t) { return t->alt && !t->view; }
-static int chrome_tui_raised(void) {
-    Tab *tb = display_tab();
-    return g_tab_underlay && tb && tb->kind != TK_BROWSER && chrome_tui_active(&tb->t);
-}
 static float g_chrome_motion_alpha = 1;
 #include "hardcore_chrome_pack.h"
 static ChromePackRow *g_chrome_menu_rows;
@@ -185,28 +179,49 @@ static ChromeLayout chrome_measure(int rows, int lights, int tabs, int open,
     }
     return a;
 }
-/* Main tabs retain their own geometry when a secondary TV opens. */
-static ChromeLayout chrome_primary_measure(int rows,int lights,int tabs,int open,int underlay,int dock,int items) {
+/* Fixed right sidebar: header controls at the top, tab list below, and optional
+   inline config section below the tabs. */
+static ChromeLayout chrome_primary_measure(int rows, int lights, int tabs, int open, int underlay, int dock, int items) {
     ChromeLayout a;
     memset(&a, 0, sizeof(a));
     a.settings_row = a.section_row = a.list_row = -1;
     if (rows < 1) return a;
-    a.grip_rows = chrome_min(chrome_header_rows(), rows);
-    int minimum_height = a.grip_rows + (tabs > 0);
-    a.top = underlay ? chrome_min(chrome_max(dock, 0), chrome_max(0, rows - minimum_height)) : 0;
+    a.top = 0;
 #ifdef _WIN32
     /* The window's caption buttons own the top right of the first row */
-    if (underlay != 2 && a.top < lights) a.top = chrome_min(lights, chrome_max(0, rows - minimum_height));
+    if (rows >= lights + 1) a.top = chrome_min(lights, chrome_max(0, rows - 1));
 #endif
+    a.grip_rows = chrome_min(chrome_header_rows(), rows - a.top);
     a.tab_row = a.top + a.grip_rows;
-    a.tab_capacity = a.tab_count = chrome_min(tabs, rows - a.tab_row);
-    if(g_grid_on) {
-        a.top=chrome_min(g_grid_top+1,chrome_max(0,rows-a.grip_rows));
-        a.tab_row=a.top+a.grip_rows;
-        a.tab_capacity=a.tab_count=chrome_min(tabs,chrome_min(chrome_max(1,rows/4),chrome_max(0,rows-a.tab_row)));
+    int available = chrome_max(0, rows - a.tab_row);
+    if (g_grid_on) {
+        a.tab_capacity = a.tab_count = chrome_min(tabs, chrome_min(chrome_max(1, rows / 4), available));
+        a.bottom = a.tab_row + a.tab_count;
+        if (open && a.bottom < rows) {
+            a.section_row = a.bottom++;
+            a.list_row = a.bottom;
+            a.list_capacity = chrome_min(items, chrome_max(0, rows - a.list_row));
+            a.list_count = chrome_min(items, a.list_capacity);
+            a.bottom += a.list_count;
+        }
+    } else if (open) {
+        int budget = chrome_max(0, available - 1);
+        a.tab_capacity = chrome_min(tabs, (budget + 1) / 2);
+        a.list_capacity = chrome_min(items, budget - a.tab_capacity);
+        a.tab_capacity = chrome_min(tabs, budget - a.list_capacity);
+        a.tab_count = chrome_min(tabs, a.tab_capacity);
+        a.bottom = a.tab_row + a.tab_count;
+        if (a.bottom < rows) {
+            a.section_row = a.bottom++;
+            a.list_row = a.bottom;
+            a.list_count = chrome_min(items, a.list_capacity);
+            a.bottom += a.list_count;
+        }
+    } else {
+        a.tab_capacity = a.tab_count = chrome_min(tabs, available);
+        a.bottom = a.tab_row + a.tab_count;
     }
-    a.bottom = a.tab_row + a.tab_count;
-    (void)lights;(void)open;(void)items;
+    (void)lights; (void)underlay; (void)dock;
     return a;
 }
 static int scheme_index(int key) {
@@ -218,12 +233,9 @@ static void tab_layout(void) {
     if(chrome_preview_active())return;
     UI_FONT;
     if (g_settings_tab < 0 || g_settings_tab > 1) g_settings_tab = 0;
-    if (!g_settings_tab && !g_settings_open) font_menu_build(0, 0);
+    if (!g_settings_tab) font_menu_build(0, 0);
     items = chrome_item_total();
     plat_client_size(&win_w, &win_h);
-#ifndef _WIN32
-    if(!g_grid_on && active_tab() && active_tab()->kind==TK_BROWSER)win_h=mac_browser_page_rows(active_tab())*CH;
-#endif
     g_chrome = chrome_primary_measure(win_h / CH, first_row(), g_ntabs, g_settings_open,
                               g_tab_underlay, g_dock_row, items);
     if (!g_settings_tab && g_settings_open && g_chrome.list_capacity > 0 && items > g_chrome.list_capacity) {
@@ -239,7 +251,7 @@ static void tab_layout(void) {
             if (items == previous && capacity == g_chrome.list_capacity) break;
         }
     }
-    if (g_tab_underlay && !g_grid_on) g_dock_row = g_chrome.top;
+    g_dock_row = g_chrome.top;
     if (g_active != g_layout_active || g_ntabs != g_layout_ntabs) {
         if (g_active >= 0) g_tab_offset = g_active;
         g_layout_active = g_active; g_layout_ntabs = g_ntabs;
@@ -249,6 +261,7 @@ static void tab_layout(void) {
     if (g_chrome.settings_row >= 0) g_chrome.settings_row = g_chrome.tab_row + g_chrome.tab_count;
     g_chrome.bottom = g_chrome.tab_row + g_chrome.tab_count + (g_chrome.settings_row >= 0);
     if (g_chrome.section_row >= 0) {
+        g_setting_offset[g_settings_tab] = chrome_page_offset(g_setting_offset[g_settings_tab], items, g_chrome.list_capacity);
         g_chrome.section_row = g_chrome.bottom++;
         g_chrome.list_row = g_chrome.bottom;
         g_chrome.list_count = chrome_min(g_chrome.list_capacity, items - g_setting_offset[g_settings_tab]);
@@ -267,11 +280,7 @@ static int chrome_bottom_row(void) { tab_layout(); return g_chrome.bottom; }
 #endif
 static int chrome_hovered(void) {
     if (g_sel_drag) return 0;
-    if (g_chrome_drag) return 1;
-    int x = sidebar_x(), cw = cell_w(g_font), ch = cell_h(g_font);
-    tab_layout();
-    return g_mouse_x >= x && g_mouse_x < x + SB_COLS * cw &&
-           g_mouse_y >= g_chrome.top * ch && g_mouse_y < g_chrome.bottom * ch;
+    return g_mouse_x >= sidebar_x() && g_mouse_y >= 0;
 }
 static int hit_tabbar(int mx, int my, int *idx) {
     int col, row, i, page_hit;
@@ -279,15 +288,10 @@ static int hit_tabbar(int mx, int my, int *idx) {
     int tv_hit=chrome_tv_hit(mx,my,idx);
     if(tv_hit!=HIT_NONE){UI_DONE;return tv_hit;}
     mx -= sidebar_x();
-    if (mx < 0 || mx >= sidebar_w() || my < 0) { UI_DONE; return HIT_NONE; }
+    if (mx < 0 || my < 0) { UI_DONE; return HIT_NONE; }
     tab_layout();
     col = mx / CW; row = my / CH;
-    if ((g_tab_underlay || (active_tab() && active_tab()->kind == TK_BROWSER)) && (row < g_chrome.top || row >= g_chrome.bottom)) { UI_DONE; return HIT_NONE; }
-    if (g_tab_underlay && !g_chrome_menu_raised && g_chrome_menu_count) {
-        int original = chrome_menu_source_col(row, col);
-        if (original < 0) { UI_DONE; return HIT_NONE; }
-        col = original;
-    }
+    if (col >= SB_COLS || row < g_chrome.top || row >= g_chrome.bottom) { UI_DONE; return HIT_BAR; }
     if (row >= g_chrome.top && row < g_chrome.tab_row) {
         int hit = chrome_header_hit(row - g_chrome.top, col);
         UI_DONE; return hit;
@@ -360,17 +364,15 @@ static void settings_pick(int hit, int idx) {
     config_save(); plat_settings_tell(); settings_apply();
 }
 static int chrome_settings_capacity(void) {
-    return g_tvs[HC_TV_SETTINGS].layout.list_capacity;
+    return g_chrome.list_capacity;
 }
 static void settings_click(int mx, int my) {
     int idx = -1, hit = hit_tabbar(mx, my, &idx);
-    if(hit==HIT_SETTINGS) {chrome_tv_toggle(HC_TV_SETTINGS);settings_point();return;}
-    if(hit==HIT_TV_CLOSE) {hc_tv_close(&g_tvs[idx].state);if(idx==HC_TV_SETTINGS)g_settings_open=0;settings_point();plat_invalidate();return;}
-    if(hit==HIT_TV) {chrome_tv_interaction(idx);plat_invalidate();return;}
-    if(hit!=HIT_TABPAGE)chrome_tv_interaction(HC_TV_SETTINGS);
-    if (hit == HIT_SETTINGS) g_settings_open = !g_settings_open;
-    else if (hit == HIT_SCLOSE) g_settings_open = 0;
-    else if (hit == HIT_STAB) g_settings_tab = idx == 1 ? 1 : 0;
+    if (hit == HIT_TV_CLOSE) { hc_tv_close(&g_tvs[idx].state); settings_point(); plat_invalidate(); return; }
+    if (hit == HIT_TV) { chrome_tv_interaction(idx); plat_invalidate(); return; }
+    if (hit == HIT_SETTINGS) { g_settings_open = !g_settings_open; tab_layout(); }
+    else if (hit == HIT_SCLOSE) { g_settings_open = 0; tab_layout(); }
+    else if (hit == HIT_STAB) { g_settings_tab = idx == 1 ? 1 : 0; tab_layout(); }
     else if (hit == HIT_TABPAGE) g_tab_offset = chrome_page_offset(g_tab_offset + idx * g_chrome.tab_capacity, g_ntabs, g_chrome.tab_capacity);
     else if (hit == HIT_SETPAGE) g_setting_offset[g_settings_tab] = chrome_page_offset(g_setting_offset[g_settings_tab] + idx * chrome_settings_capacity(), chrome_item_total(), chrome_settings_capacity());
     else if (hit == HIT_FONT || hit == HIT_SCHEME) settings_pick(hit, idx);
@@ -385,15 +387,8 @@ static void chrome_drag_position(int mx, int my, int width, int rows, int cell_h
                       chrome_max(0, rows - height));
 }
 static int chrome_drag_begin(int mx, int my) {
-    if(g_grid_on)return 0;
-    int idx = -1;
-    if (hit_tabbar(mx, my, &idx) != HIT_GRIP) return 0;
-    g_chrome_drag = 1;
-    g_chrome_drag_grab = my - g_chrome.top * cell_h(g_font);
-    g_chrome_drag_height = g_chrome.bottom - g_chrome.top;
-    g_mouse_x = mx; g_mouse_y = my;
-    plat_invalidate();
-    return 1;
+    (void)mx; (void)my;
+    return 0;
 }
 static int chrome_drag_move(int mx, int my) {
     int width, height, side, row, changed, cell_height = cell_h(g_font);

@@ -414,8 +414,8 @@ static void palette_init(void) {
     }
 }
 
-static int g_tab_underlay = 1; /* 1: right underlay, 2: left underlay */
-static int g_chrome_reflow = 1, g_chrome_debug, g_dock_row;
+static int g_tab_underlay = 1; /* fixed right sidebar */
+static int g_chrome_reflow = 0, g_chrome_debug, g_dock_row;
 
 /* A fresh install starts in Hairline 13x27; a saved font= replaces it. */
 static void config_default_font(void) {
@@ -425,10 +425,10 @@ static void config_default_font(void) {
 /* config.ini's font= and theme=: a letter each */
 static void config_look(const char *key, const char *v) {
     if (!strcmp(key, "font") && font_by_key(v[0])) g_font = g_tfont = g_cf = font_by_key(v[0]);
-    else if (!strcmp(key, "tab_underlay")) g_tab_underlay = !strcmp(v, "2") || !strcmp(v, "0") ? 2 : 1;
-    else if (!strcmp(key, "chrome_reflow")) g_chrome_reflow = 1; /* migrate old preferences */
+    else if (!strcmp(key, "tab_underlay")) g_tab_underlay = 1;
+    else if (!strcmp(key, "chrome_reflow")) g_chrome_reflow = 0;
     else if (!strcmp(key, "chrome_debug")) g_chrome_debug = 0;
-    else if (!strcmp(key, "dock_row")) { g_dock_row = atoi(v); if (g_dock_row < 0) g_dock_row = 0; if (g_dock_row > 499) g_dock_row = 499; }
+    else if (!strcmp(key, "dock_row")) g_dock_row = 0;
     else if (!strcmp(key, "theme") && scheme_by_key(v[0])) look_set(g_scheme = scheme_by_key(v[0]));
 }
 
@@ -3512,16 +3512,15 @@ static int caption_h(void) { return cell_h(g_font); }   /* the glass buttons' he
 #else
 static int caption_h(void) { return 0; }   /* AppKit keeps the title bar outside the content view. */
 #endif
-/* The chrome overlays the right edge; it never changes the pty grid. */
+/* Fixed right sidebar column; terminal occupies the columns to its left. */
 static int sidebar_x(void) {
     int w, h;
     plat_client_size(&w, &h);
-    if (g_tab_underlay != 1) return 0;
     int col = w / cell_w(g_font) - SB_COLS;
     return (col > 0 ? col : 0) * cell_w(g_font);
 }
 #ifdef _WIN32
-static int in_sidebar(int x) { return x >= sidebar_x() && x < sidebar_x() + sidebar_w(); }
+static int in_sidebar(int x) { return x >= sidebar_x(); }
 #endif
 /* (0,0) is the native drawable surface, inside any system-owned border.
    Rounded corners may obscure cells; they never shift the grid. */
@@ -3529,7 +3528,7 @@ static int term_ox(void) { Tab *tb=pointer_tab();return g_grid_on && tb?grid_rec
 static int term_oy(void) { Tab *tb=pointer_tab();return g_grid_on && tb?(grid_rect(tb->id).y+1)*CH:0; }
 
 static void compute_grid(int w, int h, int *cols, int *rows) {
-    *cols = w / CW;
+    *cols = w / CW - SB_COLS;
     *rows = h / CH;
     if (*cols < 10) *cols = 10;
     if (*rows < 3) *rows = 3;
@@ -5616,22 +5615,22 @@ static int unit_underlay(FILE *f) {
     for (fi = 0; fi < NFONTS; fi++) {
         g_cf = &FONTS[fi];
         compute_grid(120 * CW, 24 * CH, &cols, &rows);
-        fails += cols != 120 || rows != 24;
+        fails += cols != 120 - SB_COLS || rows != 24;
         fails += term_ox() != 0 || term_oy() != 0;
         compute_grid(120 * CW + CW - 1, 24 * CH + CH - 1, &cols, &rows);
-        fails += cols != 120 || rows != 24;
+        fails += cols != 120 - SB_COLS || rows != 24;
         compute_grid(121 * CW, 25 * CH, &cols, &rows);
-        fails += cols != 121 || rows != 25;
+        fails += cols != 121 - SB_COLS || rows != 25;
     }
     g_cf = saved_font;
     config_look("tab_underlay", "0");
     compute_grid(120 * CW, 24 * CH, &cols, &rows);
-    fails += g_tab_underlay != 2 || cols != 120 || rows != 24 || term_ox() != 0;
-    config_look("chrome_reflow", "0"); config_look("chrome_debug", "1");
-    fails += !g_chrome_reflow || g_chrome_debug;
+    fails += g_tab_underlay != 1 || cols != 120 - SB_COLS || rows != 24 || term_ox() != 0;
+    config_look("chrome_reflow", "1"); config_look("chrome_debug", "1");
+    fails += g_chrome_reflow || g_chrome_debug;
     config_look("tab_underlay", "2");
     compute_grid(120 * CW, 24 * CH, &cols, &rows);
-    fails += g_tab_underlay != 2 || cols != 120 || rows != 24 || term_ox() != 0 || sidebar_x() != 0;
+    fails += g_tab_underlay != 1 || cols != 120 - SB_COLS || rows != 24 || term_ox() != 0;
     config_look("tab_underlay", "1");
     fails += g_tab_underlay != 1;
     { /* The same config writer is used on Windows and macOS. */
@@ -5741,8 +5740,7 @@ static void render(void) {
     struct { int right, bottom; } r;
     Tab *tb = display_tab();
     Term *t;
-    int y, x, ox = term_ox(), oy = term_oy(), dock_col = sidebar_x()/CW;
-    int overlay = g_tab_underlay || (tb && tb->kind == TK_BROWSER);
+    int y, x, ox = term_ox(), oy = term_oy();
     plat_client_size(&r.right, &r.bottom);
     if (!g_grid_on && tb && tb->kind == TK_BROWSER) mac_browser_prepare(tb);
     int browser_hover = tb && tb->kind==TK_BROWSER ? mac_browser_hover_link() : 0;
@@ -5790,30 +5788,13 @@ static void render(void) {
 #endif
     t = &tb->t;
     chrome_prepare_display(t);
-    dock_col = sidebar_x()/CW;
     render_terminal_backgrounds(t, ox, oy);
-    if (overlay) {
-        render_tabbar(r.right, r.bottom);
-        g_draw_alpha = 1;
-    } else render_tabbar(r.right, r.bottom);
 
-    /* Restore the complete terminal intrusion, including spaces between its
-       words, before drawing any glyphs. All masks precede row glyphs so a bold
-       smear cannot be erased by the following cell's background. */
     for (y = 0; y < t->rows; y++) {
         const Cell *cells;
         int n;
         float y0 = (float)(oy + y * CH);
         display_line(t, y, &cells, &n);
-        int mask_begin = dock_col, mask_end = dock_col;
-        if (overlay) chrome_intrusion_span(y, &mask_begin, &mask_end);
-        for (x = mask_begin; x < mask_end; x++) {
-            uint32_t fg, bg;
-            if (x >= n || (cells[x].wflag & 8)) {fg=DEF_FG;bg=DEF_BG;} else cell_colors(&cells[x], &fg, &bg);
-            if (display_selected(t, x, y)) bg = SEL_BG;
-            r_color(bg, 1);
-            quad((float)(ox + x * CW), y0, (float)(ox + (x + 1) * CW), y0 + CH);
-        }
         for (x = 0; x < n; x++) {
             const Cell *c = &cells[x];
             uint32_t fg, bg;
@@ -5904,7 +5885,7 @@ static void render(void) {
 #ifdef _WIN32
     if (g_top_hover)                   /* the top line shows it's a title bar only while you point at it */
         fill_rect(0, 0, (float)(r.right - 3 * caption_btn_w()), (float)caption_h(), BAR_BG, 0.55f);
-    if (overlay && (chrome_hovered() || chrome_any_tv_hovered() || chrome_preview_active() || chrome_tui_raised())) render_tabbar(r.right, r.bottom);
+    render_tabbar(r.right, r.bottom);
     mac_browser_draw_overlay();
     render_cuties(r.right);
     mac_camera_draw();
@@ -5912,7 +5893,7 @@ static void render(void) {
     mac_browser_render_nav_overlay();
     render_caption_buttons(r.right);
 #else
-    if (overlay && (chrome_hovered() || chrome_any_tv_hovered() || chrome_tui_raised())) render_tabbar(r.right, r.bottom);
+    render_tabbar(r.right, r.bottom);
     mac_browser_draw_overlay();
     render_cuties(r.right);
     mac_camera_draw();
@@ -11313,6 +11294,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, LPWSTR cmdline, int show) {
     }
     trace("swap chain ready");
     if (slurp_window && !slurp_start(0)) new_tab_here();
+    if (!mac_caf_active()) mac_caf_toggle();
     InvalidateRect(h, NULL, FALSE);
     if (g_adopting) {                            /* drawn on top of the old window, then tell it */
         paint_now();

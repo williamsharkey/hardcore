@@ -167,8 +167,8 @@ static void mac_grid_utility_draw(void) {
                        (float)(6 * CW), g_grid_utility_choice == i ? AMBER : g_look.detail);
 }
 static void mac_grid_utilities(void) {
-    int x = g_grid_left ? 0 : g_cols - g_grid_rail, y = g_chrome.bottom + 1, room = g_rows - y;
-    int music = g_music_visible, camera = g_camera_visible, settings = g_tvs[HC_TV_SETTINGS].state.open;
+    int x = sidebar_x() / CW, y = g_chrome.bottom + 1, room = g_rows - y;
+    int music = g_music_visible, camera = g_camera_visible, settings = 0;
     int caf = g_tvs[HC_TV_CAF].state.open;
     int minimum = (music ? 9 : 0) + (camera ? 9 : 0) + (settings ? 3 : 0) + (caf ? 2 : 0);
     int mask = settings | (music << 1) | (camera << 2) | (caf << 3), opened = mask & ~g_grid_utility_mask;

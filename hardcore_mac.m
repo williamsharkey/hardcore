@@ -1463,7 +1463,7 @@ static int mac_title_native_height(void) {
 }
 static int mac_browser_nav_height(void) { return g_grid_on?0:mac_browser_title_height(); }
 static int mac_browser_nav_contains(int x,int y) {
-    int w,h;plat_client_size(&w,&h);
+    int w = sidebar_x();
     return x>=0 && x<w && y>=0 && y<mac_browser_nav_height();
 }
 static void mac_browser_nav_hover_at(int x,int y) {
@@ -1483,9 +1483,10 @@ static NSRect mac_title_button_rect(int i) {
 static int plat_lights_bottom(void) { return 0; }
 static void mac_browser_render_nav_overlay(void) {
     if(!g_browser_nav_hover || g_grid_on || g_sel_drag || g_sb_drag || g_chrome_drag || g_tv_drag_slot>=0)return;
-    int w,h,clip=g_clip_w;plat_client_size(&w,&h);g_clip_w=w;
-    fill_rect(0,0,w,mac_browser_nav_height(),BAR_BG,.91f);
-    g_clip_w=clip;mac_browser_draw_nav();
+    int w = sidebar_x(), clip = g_clip_w;
+    g_clip_w = w;
+    fill_rect(0, 0, w, mac_browser_nav_height(), BAR_BG, .91f);
+    g_clip_w = clip; mac_browser_draw_nav();
 }
 
 /* ── clipboard, drops, links ───────────────────────────────────────── */
@@ -3177,11 +3178,11 @@ static void ctl_chrome(const char *path) {
     Tab *selected=active_tab(),*shown=display_tab();
     state[@"preview"]=@{@"active_id":@(selected?selected->id:0),@"display_id":@(shown?shown->id:0),
         @"preview_id":@(g_tab_preview.target_id)};
-    ChromeLayout settings=g_tvs[HC_TV_SETTINGS].layout;
+    ChromeLayout settings=g_chrome;
     state[@"pages"] = @{
         @"tabs":@{@"offset":@(g_tab_offset), @"capacity":@(g_chrome.tab_capacity), @"total":@(g_ntabs), @"row":@(g_chrome.tab_row)},
         @"settings":@{@"offset":@(g_setting_offset[g_settings_tab]), @"capacity":@(settings.list_capacity), @"total":@(chrome_item_total()), @"row":@(settings.list_row)},
-        @"settings_row":@(g_chrome.top), @"settings_x":@(g_tvs[HC_TV_SETTINGS].state.rect.x), @"section_row":@(settings.section_row)
+        @"settings_row":@(g_chrome.top), @"settings_x":@(sidebar_x() / CW), @"section_row":@(settings.section_row)
     };
     NSMutableArray *font_buttons = [NSMutableArray array];
     if (g_settings_open && g_settings_tab == 0) {
@@ -3770,6 +3771,7 @@ int main(int argc, char **argv) {
     layer_fit();
     resize_all();
     mac_browser_sync();
+    if (!g_mac_adopt && !mac_caf_active()) mac_caf_toggle();
     if (!importing && !g_mac_adopt) first_prompt_now(40);
     trace("first prompt read");
     [g_win makeKeyAndOrderFront:nil];

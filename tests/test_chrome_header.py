@@ -51,20 +51,14 @@ static int mac_music_loading(void) { return music_loading; }
 static void mac_music_compact_label(wchar_t *out,int capacity) {
     if (capacity > 0) { wcsncpy(out,L"#72 01:23 of 50:00",capacity-1);out[capacity-1]=0; }
 }
-#ifndef _WIN32
-static int g_grid_on,g_grid_top=1,g_grid_ids[64];
+static int g_grid_on,g_grid_ids[64];
 static struct { int extra; } g_grid;
-#else
-/* The shared header names the grid on Windows too. */
-static int g_grid_on, g_grid_top, g_grid_ids[64];
-static struct { int extra; } g_grid;
-#endif
 #define _snwprintf swprintf
 HEADER
 static ChromeLayout g_chrome;
-static int g_chrome_drag, g_tab_underlay=1, g_chrome_menu_raised, g_chrome_menu_count;
+static int g_chrome_drag;
 static int g_tab_offset, g_settings_open, g_settings_tab, g_setting_offset[3];
-static int g_ntabs=4, source_col=-2;
+static int g_ntabs=4;
 typedef struct { int kind,id; } TestTab;
 static TestTab tab;
 static TestTab *g_tabs[64];
@@ -77,7 +71,6 @@ static int sidebar_w(void) { return SB_COLS*CW; }
 static void tab_layout(void) {}
 static TestTab *active_tab(void) { return &tab; }
 static int chrome_tv_hit(int x,int y,int *idx) { (void)x;(void)y;(void)idx;return HIT_NONE; }
-static int chrome_menu_source_col(int row,int col) { (void)row;return source_col==-2?col:source_col; }
 static int chrome_page_hit(int col,int offset,int capacity,int total,int tab,int *direction) {
     (void)col;(void)offset;(void)capacity;(void)total;(void)tab;(void)direction;return 0;
 }
@@ -125,15 +118,21 @@ static void geometry(void) {
         assert(a.top>=0 && a.bottom>=a.top && a.bottom<=rows);
         assert(a.tab_row==a.top+a.grip_rows);
         assert(a.tab_count>=0 && a.tab_count<=tabs && a.tab_count<=a.tab_capacity);
-        assert(a.grip_rows==chrome_min(3+music_visible,rows));
+        assert(a.grip_rows==chrome_min(3+music_visible,rows-a.top));
         assert(a.settings_row==-1 && a.section_row==-1 && a.list_row==-1);
         assert(a.tab_capacity==chrome_min(tabs,rows-a.tab_row));
         assert(a.bottom==a.tab_row+a.tab_count);
-        ChromeLayout open=chrome_primary_measure(rows,4,tabs,1,underlay,dock,37);
-        assert(!memcmp(&a,&open,sizeof(a))); /* TVs never resize the primary header. */
+        ChromeLayout open=chrome_primary_measure(rows,4,tabs,1,underlay,dock,11);
+        assert(open.top==a.top && open.bottom>=open.top && open.bottom<=rows);
+        if(rows>open.tab_row) {
+            assert(open.section_row>=open.tab_row && open.section_row<rows);
+            assert(open.list_row==open.section_row+1 && open.list_row+open.list_count<=rows);
+        }
 #ifdef _WIN32
         /* Caption lights push the header down when the window has room. */
-        if(underlay!=2 && rows>=4+a.grip_rows+(tabs>0)) assert(a.top>=4);
+        if(rows>=5) assert(a.top==4);
+#else
+        assert(a.top==0);
 #endif
     }
 }
@@ -142,8 +141,8 @@ static void targets(void) {
     g_chrome=chrome_primary_measure(40,1,g_ntabs,0,1,8,0);
     int idx=-1;
     unsigned char occupied[3][SB_COLS]={{0}};
-    const wchar_t *expected[]={L"↕ move",L"⚙config",L"cam",L"CAF",L"+term",L"+www",L"files",L"music",L"Grid",L"Expand"};
-    assert(CHROME_HEADER_CONTROL_COUNT==10);
+    const wchar_t *expected[]={L"⚙config",L"cam",L"CAF",L"+term",L"+www",L"files",L"music",L"Grid",L"Expand"};
+    assert(CHROME_HEADER_CONTROL_COUNT==9);
     for(int i=0;i<CHROME_HEADER_CONTROL_COUNT;i++) {
         const ChromeHeaderControl *c=CHROME_HEADER_CONTROLS+i;
         assert(!wcscmp(c->label,expected[i]) && c->col>0 && c->width>=(int)wcslen(c->label));
@@ -158,24 +157,22 @@ static void targets(void) {
         assert(chrome_header_hit(y,x)==HIT_CHROME_INERT);
         assert(hit_tabbar(sidebar_x()+x*CW,(g_chrome.top+y)*CH,&idx)==HIT_CHROME_INERT);
     }
-    /* A relocated label keeps its action; an occluded gap never becomes a window drag. */
-    g_chrome_menu_count=6; source_col=11;
-    assert(hit_tabbar(sidebar_x()+3*CW,g_chrome.top*CH,&idx)==HIT_SETTINGS);
-    source_col=8;
-    assert(hit_tabbar(sidebar_x()+3*CW,g_chrome.top*CH,&idx)==HIT_CHROME_INERT);
-    source_col=-1;
-    assert(hit_tabbar(sidebar_x()+3*CW,g_chrome.top*CH,&idx)==HIT_NONE);
-    source_col=-2;g_chrome_menu_count=0;
     assert(hit_tabbar(sidebar_x()+3*CW,g_chrome.tab_row*CH,&idx)==HIT_TAB && idx==0);
-    assert(hit_tabbar(sidebar_x()+3*CW,(g_chrome.top-1)*CH,&idx)==HIT_NONE);
+    assert(hit_tabbar(sidebar_x()+3*CW,(g_chrome.bottom+2)*CH,&idx)==HIT_BAR);
     assert(hit_tabbar(sidebar_x()-1,g_chrome.top*CH,&idx)==HIT_NONE);
+    g_settings_open=1;
+    g_chrome=chrome_primary_measure(40,1,g_ntabs,1,1,0,10);
+    assert(g_chrome.section_row==g_chrome.tab_row+g_chrome.tab_count);
+    assert(hit_tabbar(sidebar_x()+2*CW,g_chrome.section_row*CH,&idx)==HIT_STAB && idx==0);
+    assert(hit_tabbar(sidebar_x()+(SB_COLS-2)*CW,g_chrome.section_row*CH,&idx)==HIT_STAB && idx==1);
+    g_settings_open=0;
 }
 static void reset_paint(void) { fills=glyphs=frames=sides=row_fills=0;memset(labels,0,sizeof(labels)); }
 static void paint(void) {
     music_visible=0;
     g_chrome=chrome_primary_measure(40,1,g_ntabs,0,1,8,0);
     chrome_render_header(HIT_NONE);
-    assert(glyphs==9 && frames==1 && sides==2 && row_fills==3 && !fills);
+    assert(glyphs==8 && !frames && !sides && row_fills==3 && !fills);
     for(int i=0;i<CHROME_HEADER_CONTROL_COUNT;i++) {
         const ChromeHeaderControl *c=CHROME_HEADER_CONTROLS+i;
         if(c->hit==HIT_GRID_EXPAND)continue;
@@ -187,50 +184,54 @@ static void paint(void) {
         assert(labels[i].color==g_look.text);
     }
     caf_active=1;reset_paint();chrome_render_header(HIT_NONE);
-    assert(labels[3].color==AMBER && !wcscmp(labels[3].text,L"CAF"));
+    assert(labels[2].color==AMBER && !wcscmp(labels[2].text,L"CAF"));
+    g_settings_open=1;reset_paint();chrome_render_header(HIT_NONE);
+    assert(labels[0].color==AMBER);
+    g_settings_open=0;
     export_active=1;reset_paint();chrome_render_header(HIT_NONE);
-    assert(glyphs==10 && labels[3].col==21 && labels[3].color==AMBER);
-    assert(labels[3].text[0]==0x2802); /* same drip frame as busy terminal tabs */
+    assert(glyphs==9 && labels[2].col==17 && labels[2].color==AMBER);
+    assert(labels[2].text[0]==0x2802); /* same drip frame as busy terminal tabs */
     export_active=0;
     g_chrome=chrome_primary_measure(1,1,g_ntabs,0,1,8,0);
     reset_paint();chrome_render_header(HIT_NONE);
-    assert(glyphs==4 && row_fills==1 && frames==1 && !sides);
+    assert(glyphs==3 && row_fills==1 && !frames && !sides);
 }
 static void music(void) {
     int idx=-1;
     music_visible=1;
     g_chrome=chrome_primary_measure(40,1,g_ntabs,0,1,8,0);
-    assert(g_chrome.grip_rows==4 && g_chrome.tab_row==12);
+    int music_row=g_chrome.top+3;
+    assert(g_chrome.grip_rows==4 && g_chrome.tab_row==g_chrome.top+4);
     unsigned char occupied[SB_COLS]={0};
     for(int i=0;i<CHROME_MUSIC_CONTROL_COUNT;i++) {
         const ChromeHeaderControl *c=CHROME_MUSIC_CONTROLS+i;
         assert(c->row==3 && c->col>0 && c->col+c->width<SB_COLS);
         for(int col=c->col;col<c->col+c->width;col++) {
             assert(!occupied[col]++);
-            assert(hit_tabbar(sidebar_x()+col*CW,11*CH,&idx)==c->hit);
-            assert(tabbar_action(sidebar_x()+col*CW,11*CH));
+            assert(hit_tabbar(sidebar_x()+col*CW,music_row*CH,&idx)==c->hit);
+            assert(tabbar_action(sidebar_x()+col*CW,music_row*CH));
         }
         reset_paint();chrome_render_header(c->hit);
         /* Music launcher and track control intentionally share the action. */
-        assert(fills>=1 && fx==c->col*CW && fr==(c->col+c->width)*CW && fy==11*CH);
+        assert(fills>=1 && fx==c->col*CW && fr==(c->col+c->width)*CW && fy==music_row*CH);
     }
     for(int col=0;col<SB_COLS;col++)if(!occupied[col])
-        assert(hit_tabbar(sidebar_x()+col*CW,11*CH,&idx)==HIT_CHROME_INERT);
+        assert(hit_tabbar(sidebar_x()+col*CW,music_row*CH,&idx)==HIT_CHROME_INERT);
     reset_paint();chrome_render_header(HIT_NONE);
-    assert(glyphs==10 && row_fills==4 && frames==1 && sides==3 && !fills);
-    assert(!wcscmp(labels[9].text,L"#72 01:23 "));
+    assert(glyphs==9 && row_fills==4 && !frames && !sides && !fills);
+    assert(!wcscmp(labels[8].text,L"#72 01:23 "));
     music_playing=1;reset_paint();chrome_render_header(HIT_NONE);
-    assert(glyphs==10); /* Transport icons are pixel geometry, not fallback glyphs. */
+    assert(glyphs==9); /* Transport icons are pixel geometry, not fallback glyphs. */
     music_playing=0;
     g_grid_on=1;g_grid.extra=1;g_tabs[0]=&tab;g_ntabs=1;
     assert(chrome_header_hit(2,12)==HIT_GRID_EXPAND);
-    reset_paint();chrome_render_header(HIT_NONE);assert(glyphs==11);
+    reset_paint();chrome_render_header(HIT_NONE);assert(glyphs==10);
     g_grid.extra=0;assert(chrome_header_hit(2,12)==HIT_CHROME_INERT);
     g_grid_on=0;
     for(int rows=0;rows<=4;rows++) {
         g_chrome=chrome_primary_measure(rows,1,g_ntabs,0,1,8,0);
         reset_paint();chrome_render_header(HIT_NONE);
-        assert(row_fills==rows && g_chrome.bottom==rows);
+        assert(row_fills==g_chrome.grip_rows && g_chrome.bottom==rows);
     }
 }
 int main(int argc,char **argv) {

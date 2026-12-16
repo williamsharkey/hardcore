@@ -65,7 +65,6 @@ static void chrome_tv_close_slot(int slot) {
     hc_tv_close(&tv->state);hc_tv_motion_reset(&tv->motion);
     tv->state.placed=0;tv->frame.count=0;tv->frame.alpha=0;
     tv->tab_id=tv->scroll=0;
-    if(slot==HC_TV_SETTINGS)g_settings_open=0;
     plat_invalidate();
 }
 static void chrome_tv_prune(void) {
@@ -93,14 +92,6 @@ static void chrome_tv_scroll(int slot,int delta) {
     g_tvs[slot].scroll=next<0?0:next>INT_MAX?INT_MAX:(int)next;
     chrome_tv_interaction(slot);plat_invalidate();
 }
-static void chrome_tv_toggle(int slot) {
-    if(slot<0 || slot>=HC_TV_CUTIE_FIRST)return;
-    HcTvState *s=&g_tvs[slot].state;
-    if (s->open) chrome_tv_close_slot(slot); else hc_tv_open(s,GetTickCount());
-    hc_tv_motion_reset(&g_tvs[slot].motion);
-    if (slot==HC_TV_SETTINGS) g_settings_open=s->open;
-    plat_invalidate();
-}
 static void chrome_tv_schedule(void) {
     unsigned next=0; uint32_t now=GetTickCount();
     for (int i=0;i<HC_TV_COUNT;i++) if(g_tvs[i].state.open) {
@@ -114,14 +105,11 @@ static void chrome_tv_schedule(void) {
 static void chrome_tv_clock(void) {
     uint32_t now=GetTickCount();
     chrome_tv_prune();
-    /* Snapshot restoration from versions with an attached settings list. */
-    if (g_settings_open && !g_tvs[HC_TV_SETTINGS].state.open)
-        hc_tv_open(&g_tvs[HC_TV_SETTINGS].state,now);
+    if (g_tvs[HC_TV_SETTINGS].state.open) hc_tv_close(&g_tvs[HC_TV_SETTINGS].state);
     for (int i=0;i<HC_TV_COUNT;i++) {
         if(i<HC_TV_CUTIE_FIRST)hc_tv_tick(&g_tvs[i].state,now,chrome_tv_hovered(i) || g_tv_drag_slot==i);
         if(!g_tvs[i].state.open)hc_tv_motion_reset(&g_tvs[i].motion);
     }
-    g_settings_open=g_tvs[HC_TV_SETTINGS].state.open;
     chrome_tv_schedule();
 }
 /* Hit testing uses the previous rendered frame, including any packed words. */

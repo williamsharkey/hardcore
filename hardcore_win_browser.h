@@ -1058,7 +1058,7 @@ static void mac_browser_prepare(Tab *tb) {
     tab_layout();
     int cols = tb->t.cols, rows = preview ? tb->t.rows : mac_browser_page_rows(tb), x = sidebar_x() / CW, y = g_chrome.top;
     b->page_rows = rows;
-    int height = g_chrome.bottom - y, side = g_tab_underlay == 1 ? 1 : 2;
+    int height = 0, side = 1;
     if (!b->dirty && b->last_cols == cols && b->last_rows == rows && b->last_x == x && b->last_y == y && b->last_height == height &&
         b->last_side == side && b->last_preview == preview) return;
     Cell *cells = (Cell *)calloc((size_t)cols * rows, sizeof(Cell));
@@ -1160,7 +1160,7 @@ static int wb_anchor_row(WinBrowser *b, int anchor, int cols, int side, int x, i
 static int wb_follow_anchor(Tab *tb, WinBrowser *b, int anchor) {
     if (!anchor || tb->browser_native) return 0;
     tab_layout();
-    int row = wb_anchor_row(b, anchor, tb->t.cols, g_tab_underlay == 1 ? 1 : 2, sidebar_x() / CW, g_chrome.top, SB_COLS, g_chrome.bottom - g_chrome.top);
+    int row = wb_anchor_row(b, anchor, tb->t.cols, 1, sidebar_x() / CW, g_chrome.top, SB_COLS, 0);
     if (row < 0) return 0;
     b->scroll = row; b->focused_action = 0; b->dirty = 1; g_sel_on = 0;
     plat_invalidate();

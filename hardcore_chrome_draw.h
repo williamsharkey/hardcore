@@ -267,7 +267,6 @@ static void render_settings(int hover, int hidx) {
         if (active) fill_rect((float)(left * CW + 1), row_y(row + 1) - 1,
                               (float)(right * CW - 1), row_y(row + 1), g_look.detail, .55f);
     }
-    chrome_frame(row, g_look.dim);
     for (n = 0; n < g_chrome.list_count; n++) {
         int item = offset + n, left = 1, right = SB_COLS - 1, selected = 0, pointed = 0;
         row = g_chrome.list_row + n;
@@ -313,7 +312,6 @@ static void render_settings(int hover, int hidx) {
                 grid_text(k ? L"L" : L"D", col, row, cur ? DEF_BG : off);
             }
         }
-        chrome_sides(row, g_look.dim);
     }
 }
 
@@ -359,7 +357,6 @@ static void chrome_render_header(int hover) {
                     grid_text(status,c->col,y,color);
                 } else chrome_music_icon(c->hit,c->col,c->width,y,color);
             }
-            chrome_sides(y,g_look.dim);
             continue;
         }
         for (int i = 0; i < CHROME_HEADER_CONTROL_COUNT; i++) {
@@ -368,8 +365,9 @@ static void chrome_render_header(int hover) {
             int highlighted = hover == c->hit || (c->hit == HIT_GRIP && g_chrome_drag);
             if (highlighted) fill_rect((float)(c->col * CW), row_y(y),
                 (float)((c->col + c->width) * CW), row_y(y + 1), TAB_HOVER, 1);
-            uint32_t color = highlighted ? g_look.text : c->hit == HIT_CAF ?
-                (mac_caf_active() ? AMBER : g_look.dim) : g_look.detail;
+            uint32_t color = highlighted ? g_look.text :
+                c->hit == HIT_CAF ? (mac_caf_active() ? AMBER : g_look.dim) :
+                c->hit == HIT_SETTINGS && g_settings_open ? AMBER : g_look.detail;
             const wchar_t *label = c->hit == HIT_CAF && !mac_caf_active() ? L"caf" : c->label;
             wchar_t expanded[24];
             if(c->hit==HIT_GRIP && g_grid_on)label=L"Menu";
@@ -386,27 +384,26 @@ static void chrome_render_header(int hover) {
                 grid_text(drip,c->col+3,y,AMBER);
             }
         }
-        if (!row) chrome_frame(y, g_look.dim);
-        else chrome_sides(y, g_look.dim);
     }
 }
 static void render_tabbar(int win_w, int win_h) {
     int i, idx = -1, hover = HIT_NONE;
     uint16_t drip = g_ndrip ? g_drip[(GetTickCount() / DRIP_MS) % g_ndrip] : 0x2800;
     float saved_alpha = g_draw_alpha;
-    int clip=g_clip_w;g_clip_w=win_w;
+    int clip_w = g_clip_w, clip_h = g_clip_h;
+    g_clip_w = win_w; g_clip_h = win_h;
     g_chrome_base_alpha = saved_alpha;
+    g_chrome_motion_alpha = 1;
     UI_FONT;
     if (g_mouse_y >= 0) hover = hit_tabbar(g_mouse_x, g_mouse_y, &idx);
     tab_layout();
-    g_chrome_surface_cols=SB_COLS;
+    g_chrome_surface_cols = SB_COLS;
     g_chrome_x = sidebar_x();
-    chrome_prepare_edges(g_chrome,g_chrome_x,g_chrome_motion_alpha);
-    chrome_capture_begin();
-    for (i = g_chrome.top; i < g_chrome.bottom; i++) {
-        chrome_begin_row(i);
-        fill_rect(0, row_y(i), (float)chrome_draw_width(), row_y(i + 1), BAR_BG, 1);
-    }
+    g_chrome_menu_count = 0; g_chrome_menu_raised = 1; g_chrome_menu_alpha = 1;
+    int col_w = win_w - g_chrome_x;
+    if (col_w < sidebar_w()) col_w = sidebar_w();
+    g_draw_alpha = saved_alpha;
+    fill_rect(0, 0, (float)col_w, (float)win_h, BAR_BG, 1);
     chrome_render_header(hover);
     for (i = 0; i < g_chrome.tab_count; i++) {
         int tab = g_tab_offset + i, row = g_chrome.tab_row + i, left = 1, right = SB_COLS - 5;
@@ -430,32 +427,22 @@ static void render_tabbar(int win_w, int win_h) {
             grid_text(hovered && cutie_open?L"−":L"□", SB_COLS - 4, row,
                       hover == HIT_CUTIE && idx == tab ? AMBER : g_look.text_lo);
         if (hovered) grid_text(L"×", SB_COLS - 2, row, hover == HIT_CLOSE && idx == tab ? g_look.red : g_look.dim);
-        chrome_sides(row, g_look.dim);
-        if (!i) chrome_rule(row, g_look.dim);
-    }
-    if (g_chrome.settings_row >= 0) {
-        int row = g_chrome.settings_row;
-        chrome_row_fill(row, 0, hover == HIT_SETTINGS || hover == HIT_PLUS);
-        grid_text(g_settings_open ? L"Settings −" : L"Settings +", 1, row, hover == HIT_SETTINGS ? g_look.text : g_look.text_lo);
-        grid_text(L"+", SB_COLS - 2, row, hover == HIT_PLUS ? AMBER : g_look.text);
-        chrome_frame(row, g_look.dim);
     }
     if (g_settings_open) render_settings(hover, idx);
-    /* Only the final row owns a bottom edge. All interior horizontal strokes
-       are drawn by the following tab or section, never doubled. */
-    if (g_chrome.bottom > g_chrome.top) {
-        chrome_begin_row(g_chrome.bottom - 1);
-        fill_rect(0, row_y(g_chrome.bottom) - 1, (float)chrome_draw_width(), row_y(g_chrome.bottom), g_look.dim, 1);
-    }
-    chrome_round_edges();
-    chrome_capture_end(g_grid_on || chrome_hovered() || chrome_tui_raised() || !g_tab_underlay);
+    /* Horizontal separator between header controls and tab list, and above inline config. */
+    g_draw_alpha = saved_alpha;
+    if (g_chrome.tab_row > g_chrome.top && g_chrome.tab_row * CH < win_h)
+        fill_rect(0, row_y(g_chrome.tab_row), (float)col_w, row_y(g_chrome.tab_row) + 1, g_look.dim, 1);
+    if (g_settings_open && g_chrome.section_row >= 0 && g_chrome.section_row * CH < win_h)
+        fill_rect(0, row_y(g_chrome.section_row), (float)col_w, row_y(g_chrome.section_row) + 1, g_look.dim, 1);
+    /* Single top-to-bottom vertical separator along the left edge of the fixed sidebar. */
+    fill_rect(0, 0, 1, (float)win_h, g_look.dim, 1);
     render_tvs();
-    g_clip_w=clip;
+    g_clip_w = clip_w; g_clip_h = clip_h;
     g_draw_alpha = saved_alpha;
 #ifdef _WIN32
     render_disk_warning(win_h);
 #endif
     g_chrome_x = 0;
     UI_DONE;
-    (void)win_w; (void)win_h;
 }

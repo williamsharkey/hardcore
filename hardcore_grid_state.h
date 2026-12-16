@@ -36,13 +36,12 @@ static void grid_measure(int cols,int rows) {
     for(int i=0;i<g_ntabs;i++)if(!grid_hidden(g_tabs[i]->id))ids[count++]=g_tabs[i]->id;
     /* Prune closed IDs; they must not crowd out future hide choices. */
     for(int i=g_grid_nhidden-1;i>=0;i--)if(!tab_by_id(g_grid_hidden[i]))grid_set_hidden(g_grid_hidden[i],0);
-    /* The rail is only as wide as what it holds: panes get every other column. */
+    /* The fixed right sidebar owns its columns; cols is already the pane width. */
     g_grid_rail=grid_utility_columns();
-    if(g_grid_rail>cols-10)g_grid_rail=hc_grid_max(1,cols/3);
-    g_grid_left=g_tab_underlay==2?g_grid_rail:0;
+    g_grid_left=0;
     /* a split in a window taller than wide stacks its panes */
-    g_grid.stack=g_split_main && count<=3 && grid_split_tall(cols-g_grid_rail,rows-g_grid_top);
-    hc_grid_build(&g_grid,count,cols-g_grid_rail,hc_grid_max(1,rows-g_grid_top));
+    g_grid.stack=g_split_main && count<=3 && grid_split_tall(cols,rows-g_grid_top);
+    hc_grid_build(&g_grid,count,cols,hc_grid_max(1,rows-g_grid_top));
     g_grid_count=count;
     int expanded=-1;
     if(g_grid.extra)for(int i=0;i<count;i++)if(ids[i]==g_grid_expand_id)expanded=i;

@@ -175,7 +175,9 @@ static void grid_draw_cells(Tab *tb,int index,HcGridRect rect) {
 /* Each pane's tab to its pane, told before the frame that shows it (paint_now waits for the answers) */
 static void grid_fit(int win_w,int win_h) {
     UI_FONT;
-    grid_measure(win_w/CW,win_h/CH);
+    int cols, rows;
+    compute_grid(win_w, win_h, &cols, &rows);
+    grid_measure(cols, rows);
     for(int i=0;i<g_grid_count;i++){Tab *tb=tab_by_id(g_grid_ids[i]);if(tb)tab_fit(tb);}
     UI_DONE;
 }
@@ -204,10 +206,6 @@ static void render_grid(int win_w,int win_h) {
         if(r.y>g_grid_top)fill_rect(x,y,right,y+1,g_look.dim,.5f);
     }
     g_clip_w=clip_w;g_clip_h=clip_h;
-    int rail=g_grid_left?g_grid_rail*CW:(win_w/CW-g_grid_rail)*CW;
-    int lx=g_grid_left?0:rail,rx=g_grid_left?rail:win_w;
-    fill_rect(lx,g_grid_top*CH,rx,win_h,BAR_BG,1);
-    fill_rect(rail,g_grid_top*CH,rail+1,win_h,g_look.dim,.5f);
     if(!g_grid_count)draw_label(L"All tabs hidden. Use show in the menu.",g_grid_left*CW+CW,(g_grid_top+2)*CH,g_grid.width*CW-CW,g_look.detail);
     render_tabbar(win_w,win_h);mac_grid_utility_draw();mac_camera_draw();mac_music_draw();
     mac_browser_render_nav_overlay();

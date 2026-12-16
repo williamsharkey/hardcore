@@ -113,8 +113,8 @@ static void persistent(void){
     assert(g_tvs[slot].state.open&&g_tvs[slot].state.alpha==1);
     assert(!g_tvs[0].state.open&&!g_timer);
     chrome_tv_interaction(slot);now+=600000;chrome_tv_clock();assert(g_tvs[slot].state.open);
-    /* A settings drag owns its title even with the pointer outside the TV. */
-    init();g_tv_drag_slot=0;now+=600000;chrome_tv_clock();assert(g_tvs[0].state.open&&g_tvs[0].state.alpha==1);
+    /* A TV drag owns its title even with the pointer outside the TV. */
+    init();g_tvs[0].state.open=0;hc_tv_open(&g_tvs[HC_TV_CAF].state,now);g_tv_drag_slot=HC_TV_CAF;now+=600000;chrome_tv_clock();assert(g_tvs[HC_TV_CAF].state.open&&g_tvs[HC_TV_CAF].state.alpha==1);
 }
 static void cutie_hit(void){
     int idx=-1;init();g_tvs[HC_TV_COUNT-1]=g_tvs[0];g_tvs[0].state.open=0;
