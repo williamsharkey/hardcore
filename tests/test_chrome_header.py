@@ -59,7 +59,9 @@ static ChromeLayout g_chrome;
 static int g_chrome_drag;
 static int g_tab_offset, g_settings_open, g_settings_tab, g_setting_offset[3];
 static int g_ntabs=4;
-typedef struct { int kind,id; } TestTab;
+typedef struct { int kind,id; struct { int hcount,alt; } t; } TestTab;
+typedef TestTab Tab;
+static int caption_h(void) { return 0; }
 static TestTab tab;
 static TestTab *g_tabs[64];
 static struct { int light, dark; } FAMILIES[10];
@@ -160,6 +162,13 @@ static void targets(void) {
     assert(hit_tabbar(sidebar_x()+3*CW,g_chrome.tab_row*CH,&idx)==HIT_TAB && idx==0);
     assert(hit_tabbar(sidebar_x()+3*CW,(g_chrome.bottom+2)*CH,&idx)==HIT_BAR);
     assert(hit_tabbar(sidebar_x()-1,g_chrome.top*CH,&idx)==HIT_NONE);
+    tab.t.hcount=20000;
+    assert(hit_tabbar(sidebar_x()-1,g_chrome.tab_row*CH,&idx)==HIT_NONE);
+    assert(hit_tabbar(sidebar_x()+CW/2,g_chrome.tab_row*CH,&idx)==HIT_SCROLLBAR);
+    assert(hit_tabbar(sidebar_x()+CW,g_chrome.tab_row*CH,&idx)==HIT_TAB);
+    tab.t.alt=1;
+    assert(hit_tabbar(sidebar_x()+CW/2,g_chrome.tab_row*CH,&idx)==HIT_TAB);
+    tab.t.alt=tab.t.hcount=0;
     g_settings_open=1;
     g_chrome=chrome_primary_measure(40,1,g_ntabs,1,1,0,10);
     assert(g_chrome.section_row==g_chrome.tab_row+g_chrome.tab_count);
@@ -255,7 +264,7 @@ class ChromeHeaderTests(unittest.TestCase):
         header_start = chrome.index("/* Label and hit geometry")
         header_end = chrome.index("static ChromeLayout g_chrome;", header_start)
         functions = "\n".join(function(chrome, name) for name in
-                              ("chrome_measure", "chrome_primary_measure", "hit_tabbar", "chrome_setting_hit", "tabbar_action"))
+                              ("chrome_measure", "chrome_primary_measure", "chrome_scrollbar_visible", "hit_tabbar", "chrome_setting_hit", "tabbar_action"))
         functions += "\n" + function(draw, "chrome_button_outline")
         functions += "\n#ifndef _WIN32\n" + function(draw, "chrome_music_icon") + "\n#else\n"
         functions += "static void chrome_music_icon(int action,int col,int width,int row,uint32_t color){"

@@ -865,6 +865,8 @@ static void hist_clear(Term *t) {
         t->hist[i].cap = t->hist[i].n = 0;
     }
     t->hcount = t->hstart = 0;
+    t->hist_cols = t->cols;
+    t->hist_stale = 0;
     t->view = 0;
 }
 
@@ -1039,16 +1041,31 @@ static void term_free(Term *t) {
 /* growable list of physical lines, used while reflowing */
 typedef struct { HLine *v; int n, cap; } LineList;
 
-static void ll_add(LineList *l, const Cell *c, int n, int wrapped) {
+/* Transfer ownership from an already consumed history row, if available.
+   History and the new screen can both take rows from this list. */
+static HLine *ll_take(LineList *l, HLine *old) {
     HLine *h;
     if (l->n == l->cap) {
         l->cap = l->cap ? l->cap * 2 : 256;
         l->v = (HLine *)realloc(l->v, sizeof(HLine) * l->cap);
     }
     h = &l->v[l->n++];
-    h->n = h->cap = n;
+    if (old) {
+        *h = *old;
+        memset(old, 0, sizeof(*old));
+    } else memset(h, 0, sizeof(*h));
+    return h;
+}
+
+static void ll_add(LineList *l, HLine *old, const Cell *c, int n, int wrapped) {
+    HLine *h = ll_take(l, old);
+    if (n > h->cap) {
+        h->cap = (n + 15) & ~15;   /* a few more columns needn't grow every row again */
+        free(h->c);
+        h->c = (Cell *)malloc(sizeof(Cell) * h->cap);
+    }
+    h->n = n;
     h->wrapped = wrapped;
-    h->c = n ? (Cell *)malloc(sizeof(Cell) * n) : NULL;
     if (n) memcpy(h->c, c, sizeof(Cell) * n);
 }
 
@@ -1078,7 +1095,7 @@ static void reflow_main(Term *t, int cols, int rows, int from) {
        alt screen is up), [1] the cursor ESC 7 saved on the main screen */
     struct { int x, y, pend, line, off, prow; } m[2];
     int nm = t->alt ? 1 : 2, k, ccx, ccy;
-    int last, start, evicted = 0;
+    int last, start, evicted = 0, reuse = from;
     long long base = t->hpushed - t->hcount;   /* absolute number of the oldest line: stays put */
     Cell *acc = NULL;
     int acc_n = 0, acc_cap = 0;
@@ -1104,11 +1121,21 @@ static void reflow_main(Term *t, int cols, int rows, int from) {
         const Cell *c;
         int n, wrapped;
         if (L < t->hcount) {
-            const HLine *h = &t->hist[(t->hstart + L) % HIST_LINES];
+            HLine *h = &t->hist[(t->hstart + L) % HIST_LINES];
             c = h->c; n = h->n; wrapped = h->wrapped;
+            /* Most transcript lines already fit. Move just their descriptors,
+               without even reading the cells of a cold scrollback. */
+            if (!acc_n && !wrapped && n <= cols) {
+                ll_take(&out, h);
+                reuse = L + 1;
+                continue;
+            }
         } else {
             y = L - t->hcount;
             c = t->row[0][y]; n = oc; wrapped = t->wrapf[0][y] ? wrap_width(c, oc) : 0;
+            /* A TUI can erase a continuation and move the cursor back up.
+               Flush the final line even if its wrap flag survived the erase. */
+            if (y == last && wrapped) { n = wrapped; wrapped = 0; }
             for (k = 0; k < nm; k++)
                 if (y == m[k].y) { m[k].line = 1; m[k].off = acc_n + m[k].x; }
         }
@@ -1121,14 +1148,22 @@ static void reflow_main(Term *t, int cols, int rows, int from) {
         acc_n += n;
         if (wrapped) {           /* a wrapped row's trailing blanks are real text, up to the width it wrapped at */
             for (; n < wrapped; n++) acc[acc_n++] = blank;
-            continue;
+            /* Stream very long history lines in chunks. Keep the unfinished
+               row and any trailing blanks until we know what follows. */
+            if (L >= t->hcount || acc_n < 8192) continue;
         }
-        /* end of a logical line: trim and split it at the new width */
+        /* Split at the new width. Only the end of a logical line is trimmed. */
         {
             int len = acc_n, pos = 0;
-            while (len > 0 && row_is_blank_default(&acc[len - 1])) len--;
+            /* A run of blank wrapped rows mustn't rescan the entire run
+               every time we append another row. */
+            int limit = wrapped ? acc_n - wrapped : 0;
+            while (len > limit && row_is_blank_default(&acc[len - 1])) len--;
+            if (wrapped && len == limit) continue;
             do {
                 int take = len - pos > cols ? cols : len - pos;
+                HLine *old = NULL;
+                if (wrapped && len - pos <= cols) break;
                 if (take == cols && acc[pos + take - 1].wflag == W_WIDE) take--;  /* don't split a wide char */
                 for (k = 0; k < nm; k++)
                     if (m[k].line == 1 && m[k].off >= pos && (m[k].off < pos + cols || pos + take >= len)) {
@@ -1136,11 +1171,17 @@ static void reflow_main(Term *t, int cols, int rows, int from) {
                         m[k].x = (m[k].off - pos) % cols;
                         m[k].line = 2;
                     }
-                ll_add(&out, take ? acc + pos : NULL, take, pos + take < len ? take : 0);   /* take < cols: a wide char went on */
+                if (reuse <= L && reuse < t->hcount) old = &t->hist[(t->hstart + reuse++) % HIST_LINES];
+                ll_add(&out, old, take ? acc + pos : NULL, take, pos + take < len ? take : 0);   /* take < cols: a wide char went on */
                 pos += take;
             } while (pos < len);
+            if (wrapped) {
+                acc_n -= pos;
+                memmove(acc, acc + pos, sizeof(Cell) * acc_n);
+                continue;
+            }
             if (m[0].line == 2 && m[0].prow >= out.n) {  /* cursor beyond the text, on rows of its own */
-                while (out.n <= m[0].prow) ll_add(&out, NULL, 0, 0);
+                while (out.n <= m[0].prow) ll_add(&out, NULL, NULL, 0, 0);
             }
             if (nm > 1 && m[1].line == 2 && m[1].prow >= out.n) { m[1].prow = out.n - 1; m[1].x = cols - 1; }   /* a saved place adds no rows */
             for (k = 0; k < nm; k++)
@@ -1182,7 +1223,7 @@ static void reflow_main(Term *t, int cols, int rows, int from) {
         t->row[0][y] = (Cell *)malloc(sizeof(Cell) * cols);
         for (x = 0; x < cols; x++) t->row[0][y][x] = blank;
         if (idx < out.n) {
-            memcpy(t->row[0][y], out.v[idx].c, sizeof(Cell) * out.v[idx].n);
+            if (out.v[idx].n) memcpy(t->row[0][y], out.v[idx].c, sizeof(Cell) * out.v[idx].n);
             t->wrapf[0][y] = out.v[idx].wrapped != 0;
             t->rlen[0][y] = (uint16_t)out.v[idx].n;
             if (out.v[idx].wrapped) {    /* a wide char went on: the rest of the row is padding, and counts as used */
@@ -1192,6 +1233,8 @@ static void reflow_main(Term *t, int cols, int rows, int from) {
             free(out.v[idx].c);
         }
     }
+    /* Preserving a high cursor can crop lines below the new screen. */
+    for (i = start + rows; i < out.n; i++) free(out.v[i].c);
     free(out.v);
     for (k = nm - 1; k >= 0; k--) {
         int pend = 0;
@@ -1257,7 +1300,7 @@ static void term_resize(Term *t, int cols, int rows) {
         while (from > 0 && t->hcount - from < 2 * REFLOW_TAIL && t->hist[(t->hstart + from - 1) % HIST_LINES].wrapped) from--;
     }
     reflow_main(t, cols, rows, from);
-    if (!from) t->hist_cols = cols;
+    if (!from) { t->hist_cols = cols; t->hist_stale = 0; }
     else if (cols != t->hist_cols) t->hist_stale = 1;
     resize_alt(t, cols, rows);
     {
@@ -3499,7 +3542,6 @@ static void chrome_preview_cancel(void) {
 /* the cell, in pixels: the terminal's, or the tab column's while it draws (see UI_FONT) */
 #define CW cell_w(g_cf)
 #define CH cell_h(g_cf)
-#define SCROLLBAR_W (6 * g_scale)
 /* Chrome uses the same cell grid as terminal text. Underlays occupy no PTY columns. */
 #define SB_COLS 28
 /* Grid utilities share the tab menu's width; music and camera pack to fit. */
@@ -5871,17 +5913,6 @@ static void render(void) {
 
     chrome_draw_markers(t);
 
-    /* scrollbar, dumbterm-style thin amber thumb */
-    if (t->hcount > 0 && !t->alt) {
-        float track_top = (float)caption_h(), track_h = (float)(oy + t->rows * CH - caption_h());   /* starts under the glass */
-        float total = (float)(t->hcount + t->rows);
-        float bar_h = track_h * t->rows / total, pos, bx = (float)(term_ox() + t->cols * CW - SCROLLBAR_W + g_scale);
-        if (bar_h < 12 * g_scale) bar_h = (float)(12 * g_scale);
-        pos = 1.0f - (float)t->view / t->hcount;
-        fill_rect(bx, track_top, bx + SCROLLBAR_W - 2 * g_scale, track_top + track_h, TAB_HOVER, 0.5f);
-        fill_rect(bx, track_top + pos * (track_h - bar_h), bx + SCROLLBAR_W - 2 * g_scale,
-                  track_top + pos * (track_h - bar_h) + bar_h, AMBER, t->view ? 0.8f : 0.3f);
-    }
 #ifdef _WIN32
     if (g_top_hover)                   /* the top line shows it's a title bar only while you point at it */
         fill_rect(0, 0, (float)(r.right - 3 * caption_btn_w()), (float)caption_h(), BAR_BG, 0.55f);
@@ -8037,6 +8068,7 @@ static void scrollbar_set(int my) {
     Tab *tb = active_tab();
     float track_h, f;
     if (!tb || !tb->t.hcount) return;
+    term_settle(&tb->t);
     track_h = (float)(term_oy() + tb->t.rows * CH - caption_h());
     f = (float)(my - caption_h()) / track_h;
     if (f < 0) f = 0;
@@ -8227,11 +8259,12 @@ static int unit_issues(FILE *f) {
         fails += !ok;
         term_free(&t);
     }
-    {   /* REP asks for at most a screenful: 11 bytes can't write a million cells */
+    {   /* REP asks for at most a screenful */
         Term t;
         int ok = term_init(&t, 20, 3);
         if (ok) {
-            vt_feed(&t, (const unsigned char *)"a\x1b[999999b", 12);
+            static const unsigned char repeat[] = "a\x1b[999999b";
+            vt_feed(&t, repeat, sizeof(repeat) - 1);
             ok = t.hcount <= 2;
             term_free(&t);
         }
@@ -8245,10 +8278,12 @@ static int unit_issues(FILE *f) {
             void (*was)(Term *, const char *, int) = g_term_reply_backend;
             g_unit_reply[0] = 0;
             g_term_reply_backend = unit_capture_reply;
-            vt_feed(&t, (const unsigned char *)"secret\x1b[1;1;1;1;1;1*y", 23);
+            static const unsigned char query[] = "\x1b[1;1;1;1;1;1*y";
+            vt_feed(&t, (const unsigned char *)"secret", 6);
+            vt_feed(&t, query, sizeof(query) - 1);
             ok = !g_unit_reply[0] || getenv("HARDCORE_ALLOW_READBACK");
             g_allow_readback = 1;
-            vt_feed(&t, (const unsigned char *)"\x1b[1;1;1;1;1;1*y", 17);
+            vt_feed(&t, query, sizeof(query) - 1);
             ok = ok && !strcmp(g_unit_reply, "\x1bP1!~FF8D\x1b\\");
             g_allow_readback = 0;
             g_term_reply_backend = was;
@@ -8593,6 +8628,8 @@ static int unit_issues(FILE *f) {
     return fails;
 }
 
+static int term_same(const Term *a, const Term *b, int *extra);
+
 static int unit_scrollback(FILE *f) {
     int fails = 0;
     {   /* scrollback: what each kind of row leaves in history (rlen bookkeeping) */
@@ -8639,8 +8676,39 @@ static int unit_scrollback(FILE *f) {
             ok = t.hcount == HIST_LINES && h->n == 10 && h->c[5].ch == '2' && h->c[9].ch == '6';   /* "line 20006" */
             fprintf(f, "%s hist  recycled, count %d\n", ok ? "ok  " : "FAIL", t.hcount);
             fails += !ok;
+            /* Wrap from the penultimate row, erase its continuation, then
+               back up. Losing the pending line used to discard the whole
+               reflow tail and paint old history over the live screen. */
+            static const unsigned char redraw[] = "\x1b[3;1Habcdefghijklmnopqrstu\x1b[2K\x1b[3;1H";
+            vt_feed(&t, redraw, sizeof(redraw) - 1);
+            term_resize(&t, 21, 4);
+            ok = t.cy == 3 && t.hcount == HIST_LINES - 1;
+            vt_feed(&t, (const unsigned char *)"X", 1);
+            term_settle(&t);
+            unit_row(&t, 3, line, sizeof(line));
+            ok = ok && t.cy == 3 && t.cx == 1 && t.hcount == HIST_LINES - 1 && !strcmp(line, "Xbcdefghijklmnopqrst");
+            fprintf(f, "%s reflow erased continuation keeps live text and full scrollback\n", ok ? "ok  " : "FAIL");
+            fails += !ok;
             term_free(&t);
         }
+    }
+    {   /* One logical line spanning the deferred prefix, tail and screen.
+           Compare with printing it directly at the final width. */
+        Term a, b;
+        static const unsigned char part[] = "\x1b[32mabcdefgh\x1b[0m  \xe6\x97\xa5 ";
+        int k, extra, ok;
+        if (!term_init(&a, 19, 6) || !term_init(&b, 31, 6)) return fails + 1;
+        for (k = 0; k < 3000; k++) {
+            vt_feed(&a, part, sizeof(part) - 1);
+            vt_feed(&b, part, sizeof(part) - 1);
+        }
+        term_resize(&a, 31, 6);
+        term_settle(&a);
+        ok = term_same(&a, &b, &extra) && !extra;
+        fprintf(f, "%s reflow long wrapped line with wide characters and spaces\n", ok ? "ok  " : "FAIL");
+        fails += !ok;
+        term_free(&a);
+        term_free(&b);
     }
     {   /* reflow: everything (history + screen) read back as text, one string per
            logical line, must survive any sequence of widths unchanged; includes
@@ -9731,6 +9799,7 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         mac_browser_nav_hover_at(mx, my);
         if (!g_grid_on && (!over_chrome(mx, my) || (browser_for(tb) && browser_for(tb)->edit_kind == 1)) && mac_browser_ui_mouse(mx, my)) return 0;
         hit = hit_tabbar(mx, my, &idx);
+        if (hit == HIT_SCROLLBAR) { g_sb_drag = 1; scrollbar_set(my); return 0; }
         if (hit != HIT_NONE) { g_cutie_mouse_consumed = 1; g_cutie_mouse_id = 0; }
         if (hit == HIT_CUTIE) {
             if (idx >= 0 && idx < g_ntabs) {
@@ -9753,11 +9822,6 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 mac_browser_action(tb, tb->t.row[0][row][col].link);
                 return 0;
             }
-        }
-        if (tb && !g_grid_on && mx >= term_ox() + tb->t.cols * CW - SCROLLBAR_W && mx < term_ox() + tb->t.cols * CW && tb->t.hcount && !tb->t.alt) {
-            g_sb_drag = 1;
-            scrollbar_set(my);
-            return 0;
         }
         if (!tb) return 0;
         mouse_cell(mx, my, &col, &row);
@@ -9867,7 +9931,9 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         tb = pointer_tab();
         if (!tb) return 0;
         if ((cutie = cutie_at(pt.x, pt.y)) >= 0) { chrome_tv_scroll(cutie, notches * 3); return 0; }
-        if (over_chrome(pt.x, pt.y)) return 0;
+        int idx = -1, hit = hit_tabbar(pt.x, pt.y, &idx);
+        if (hit == HIT_SCROLLBAR) { scroll_view(notches * 3); return 0; }
+        if (hit != HIT_NONE) return 0;
         if (tb->t.m_mouse && !(GET_KEYSTATE_WPARAM(wp) & MK_SHIFT)) {
             for (i = 0; i < abs(notches); i++)
                 mouse_report(notches > 0 ? 64 : 65, 1, 0, pt.x, pt.y, mouse_mods(GET_KEYSTATE_WPARAM(wp)));

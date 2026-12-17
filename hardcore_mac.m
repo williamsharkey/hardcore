@@ -456,7 +456,18 @@ static void draw_frame_contents(Frame *f) {
     id<MTLBuffer> snap = nil;
     MTLRenderPassDescriptor *rp;
     int w, h;
-    if (!d) return;
+    if (!d) {
+        /* A drawable timeout on the last resize/output frame used to leave
+           stale contents until another event. Retry only the latest normal
+           frame, never a synchronous snapshot or handoff receipt. */
+        if (!f->snap && !f->handoff) {
+            uint64_t serial = f->serial;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 16 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+                if (serial == g_frame_serial && [g_win isVisible] && ![g_win isMiniaturized]) plat_invalidate();
+            });
+        }
+        return;
+    }
     w = (int)d.texture.width;
     h = (int)d.texture.height;
     cb = [g_queue commandBuffer];
@@ -768,7 +779,10 @@ static void tab_set_size(Tab *tb, int cols, int rows) {
    reading synchronously (read_some: the rest of that turn sees no reads, as
    when everything happened on the main queue), or the pty has ended. */
 enum { PIN_FULL = 1, PIN_HELD = 2, PIN_EOF = 4 };
-#define PIN_MAX (8 << 20)
+/* The main thread parses a reader's entire buffer in one turn. Apply
+   backpressure before a burst can monopolize input and painting for frames. */
+#define PIN_BATCH (128 << 10)
+#define PIN_EXIT_MAX (8 << 20)
 
 typedef struct {
     os_unfair_lock lock;
@@ -804,7 +818,7 @@ static void pin_read(PtyIn *p) {
     for (k = 0; k < 64; k++) {
         ssize_t n;
         os_unfair_lock_lock(&p->lock);
-        if (p->n >= PIN_MAX) { pin_stop(p, PIN_FULL, 1); os_unfair_lock_unlock(&p->lock); break; }
+        if (p->n >= PIN_BATCH) { pin_stop(p, PIN_FULL, 1); os_unfair_lock_unlock(&p->lock); break; }
         os_unfair_lock_unlock(&p->lock);
         n = read(p->fd, buf, sizeof(buf));
         if (n > 0) {
@@ -1364,7 +1378,7 @@ static void on_tab_exited(int id, int code) {
             /* the shell's last words get 50 ms or 8 MB: anything still writing
                (macOS revokes the tty as the shell exits, so a job left behind
                usually stops) mustn't keep the main queue reading forever */
-            if ((total += n) > PIN_MAX || clock_gettime_nsec_np(CLOCK_UPTIME_RAW) > until) break;
+            if ((total += n) > PIN_EXIT_MAX || clock_gettime_nsec_np(CLOCK_UPTIME_RAW) > until) break;
         }
         stop_reading(tb);
     }
@@ -2499,7 +2513,7 @@ static unichar mac_ansi_key(unsigned short kc) {
 
 - (void)mouseDown:(NSEvent *)e {
     chrome_preview_cancel();
-    int mx, my, idx = -1, col, row, hit, w, h, mods = ev_mods(e);
+    int mx, my, idx = -1, col, row, hit, mods = ev_mods(e);
     Tab *tb = active_tab();
     view_px(e, &mx, &my);
     if(mac_grid_down(mx,my))return;
@@ -2511,6 +2525,7 @@ static unichar mac_ansi_key(unsigned short kc) {
     mac_browser_nav_hover_at(mx, my);
     if(!g_grid_on && (!over_chrome(mx,my) || mac_browser_nav_editing()) && mac_browser_ui_mouse(mx,my))return;
     hit = hit_tabbar(mx, my, &idx);
+    if (hit == HIT_SCROLLBAR) { g_sb_drag = 1; scrollbar_set(my); return; }
     if(hit!=HIT_NONE){g_cutie_mouse_consumed=1;g_cutie_mouse_id=0;}
     if (hit == HIT_CUTIE) { g_cutie_mouse_consumed=1;g_cutie_mouse_id=0;if(idx>=0 && idx<g_ntabs){int slot=cutie_slot_for(g_tabs[idx]->id);if(slot>=0){mac_cutie_blur();chrome_tv_close_slot(slot);}else if(chrome_tv_open_tab(g_tabs[idx]->id)<0)NSBeep();} return; }
     if (hit == HIT_GRID_HIDE) {grid_hide_tab(idx);return;}
@@ -2519,12 +2534,6 @@ static unichar mac_ansi_key(unsigned short kc) {
     if (mac_header_action(hit)) return;
     if (chrome_setting_hit(hit)) { settings_click(mx, my); return; }
     if (hit == HIT_BAR || hit == HIT_CHROME_INERT) return;
-    plat_client_size(&w, &h);
-    if (tb && !g_grid_on && mx >= term_ox() + tb->t.cols * CW - SCROLLBAR_W && mx < term_ox() + tb->t.cols * CW && tb->t.hcount && !tb->t.alt) {
-        g_sb_drag = 1;
-        scrollbar_set(my);
-        return;
-    }
     if (!tb) return;
     mouse_cell(mx, my, &col, &row);
     if (!g_grid_on && tb->kind==TK_BROWSER && !(mods&M_SHIFT) && col>=0 && col<tb->t.cols && row>=0 && row<tb->t.rows) {
@@ -2703,11 +2712,13 @@ static unichar mac_ansi_key(unsigned short kc) {
         if(lines)chrome_tv_scroll(cutie,source && source->kind==TK_BROWSER?-lines:lines);
         return;
     }
-    if (over_chrome(mx, my)) { scroll_acc = 0; return; }
+    int idx = -1, hit = hit_tabbar(mx, my, &idx);
+    if (hit != HIT_NONE && hit != HIT_SCROLLBAR) { scroll_acc = 0; return; }
     /* trackpads report points: a line per cell height; wheels report notches: three lines each */
     scroll_acc += precise ? (float)(dy * [g_win backingScaleFactor] / CH) : (float)(dy * 3);
     lines = (int)scroll_acc;
     if (!lines) return;
+    if (hit == HIT_SCROLLBAR) { scroll_acc -= lines; scroll_view(lines); return; }
     if(!g_grid_on && mac_browser_ui_scroll(mx,my,-lines)){scroll_acc-=lines;return;}
     scroll_acc -= lines;
     if (tb->t.m_mouse && !(mods & M_SHIFT)) {

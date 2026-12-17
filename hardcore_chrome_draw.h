@@ -386,6 +386,18 @@ static void chrome_render_header(int hover) {
         }
     }
 }
+/* The sidebar's first cell is already padding. Keep the thumb inside it
+   so every pixel of the last terminal cell remains available for text. */
+static void chrome_scrollbar(const Tab *tb) {
+    if (!chrome_scrollbar_visible(tb)) return;
+    const Term *t = &tb->t;
+    int width = chrome_min(4 * g_scale, CW - 3);
+    int x = 1 + (CW - 1 - width) / 2;
+    int top = caption_h(), height = t->rows * CH - top;
+    int thumb = chrome_min(height, chrome_max(12 * g_scale, height * t->rows / (t->hcount + t->rows)));
+    int y = top + (height - thumb) * (t->hcount - t->view) / t->hcount;
+    fill_rect(x, y, x + width, y + thumb, AMBER, t->view || g_sb_drag ? .8f : .3f);
+}
 static void render_tabbar(int win_w, int win_h) {
     int i, idx = -1, hover = HIT_NONE;
     uint16_t drip = g_ndrip ? g_drip[(GetTickCount() / DRIP_MS) % g_ndrip] : 0x2800;
@@ -403,7 +415,7 @@ static void render_tabbar(int win_w, int win_h) {
     int col_w = win_w - g_chrome_x;
     if (col_w < sidebar_w()) col_w = sidebar_w();
     g_draw_alpha = saved_alpha;
-    fill_rect(0, 0, (float)col_w, (float)win_h, BAR_BG, 1);
+    fill_rect(1, 0, (float)col_w, (float)win_h, BAR_BG, 1);
     chrome_render_header(hover);
     for (i = 0; i < g_chrome.tab_count; i++) {
         int tab = g_tab_offset + i, row = g_chrome.tab_row + i, left = 1, right = SB_COLS - 5;
@@ -429,6 +441,7 @@ static void render_tabbar(int win_w, int win_h) {
         if (hovered) grid_text(L"×", SB_COLS - 2, row, hover == HIT_CLOSE && idx == tab ? g_look.red : g_look.dim);
     }
     if (g_settings_open) render_settings(hover, idx);
+    chrome_scrollbar(display_tab());
     /* Horizontal separator between header controls and tab list, and above inline config. */
     g_draw_alpha = saved_alpha;
     if (g_chrome.tab_row > g_chrome.top && g_chrome.tab_row * CH < win_h)

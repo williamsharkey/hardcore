@@ -428,6 +428,7 @@ reflow-test:
 	build/test-tab-preview
 
 chrome-test: $(APP)
+	python3 tests/test_sidebar_scroll_mac.py
 	python3 tests/test_titlebar_folder_mac.py
 	python3 tests/test_grid_mac.py
 	python3 tests/test_grid_stress_mac.py

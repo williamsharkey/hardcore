@@ -5,7 +5,8 @@ enum {
     HIT_SCHEME, HIT_STAB, HIT_SCLOSE, HIT_UNDERLAY, HIT_TABPAGE, HIT_SETPAGE,
     HIT_REFLOW, HIT_REFLOW_DEBUG, HIT_DOCK_ROW, HIT_CHROME_INERT, HIT_GRIP,
     HIT_WEB, HIT_FILES, HIT_CAF, HIT_CAMERA, HIT_TV, HIT_TV_CLOSE, HIT_CUTIE, HIT_TV_GRIP, HIT_TV_RESIZE, HIT_TV_EXPAND,
-    HIT_MUSIC, HIT_MUSIC_PREV, HIT_MUSIC_PLAY, HIT_MUSIC_NEXT, HIT_MUSIC_STOP, HIT_GRID, HIT_GRID_EXPAND, HIT_GRID_HIDE
+    HIT_MUSIC, HIT_MUSIC_PREV, HIT_MUSIC_PLAY, HIT_MUSIC_NEXT, HIT_MUSIC_STOP, HIT_GRID, HIT_GRID_EXPAND, HIT_GRID_HIDE,
+    HIT_SCROLLBAR
 };
 static int plat_lights_bottom(void);
 static void plat_settings_shown(void);
@@ -282,6 +283,9 @@ static int chrome_hovered(void) {
     if (g_sel_drag) return 0;
     return g_mouse_x >= sidebar_x() && g_mouse_y >= 0;
 }
+static int chrome_scrollbar_visible(const Tab *tb) {
+    return !g_grid_on && tb && tb->kind != TK_BROWSER && tb->t.hcount > 0 && !tb->t.alt;
+}
 static int hit_tabbar(int mx, int my, int *idx) {
     int col, row, i, page_hit;
     UI_FONT;
@@ -289,6 +293,7 @@ static int hit_tabbar(int mx, int my, int *idx) {
     if(tv_hit!=HIT_NONE){UI_DONE;return tv_hit;}
     mx -= sidebar_x();
     if (mx < 0 || my < 0) { UI_DONE; return HIT_NONE; }
+    if (mx < CW && my >= caption_h() && chrome_scrollbar_visible(active_tab())) { UI_DONE; return HIT_SCROLLBAR; }
     tab_layout();
     col = mx / CW; row = my / CH;
     if (col >= SB_COLS || row < g_chrome.top || row >= g_chrome.bottom) { UI_DONE; return HIT_BAR; }
@@ -339,7 +344,7 @@ static int chrome_setting_hit(int hit) {
 }
 static int tabbar_action(int mx, int my) {
     int idx = -1, hit = hit_tabbar(mx, my, &idx);
-    return (chrome_setting_hit(hit) && hit != HIT_CHROME_INERT) || hit == HIT_PLUS || hit == HIT_CLOSE || hit == HIT_CUTIE ||
+    return (chrome_setting_hit(hit) && hit != HIT_CHROME_INERT) || hit == HIT_SCROLLBAR || hit == HIT_PLUS || hit == HIT_CLOSE || hit == HIT_CUTIE ||
         hit == HIT_WEB || hit == HIT_FILES || hit == HIT_CAF || hit == HIT_CAMERA || hit == HIT_TAB || hit == HIT_TV_EXPAND ||
         hit == HIT_GRID || hit == HIT_GRID_EXPAND || hit == HIT_GRID_HIDE || hit == HIT_MUSIC || hit == HIT_MUSIC_PREV || hit == HIT_MUSIC_PLAY || hit == HIT_MUSIC_NEXT || hit == HIT_MUSIC_STOP;
 }

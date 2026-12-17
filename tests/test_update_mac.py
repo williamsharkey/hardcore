@@ -27,8 +27,9 @@ def wait_for(test, timeout=20):
 
 
 def reload_state(state):
-    """Compare focus ownership, not Cocoa object addresses recreated by exec."""
+    """Each new renderer must paint. Its frame counter starts over on exec."""
     stable = dict(state)
+    assert stable.pop('paints') > 0, "window has not painted"
     stable['first_responder'] = state['first_responder'].split(':', 1)[1]
     return stable
 
@@ -142,10 +143,12 @@ for line in sys.stdin:
             wait_for(lambda: state()['tabs'][0]['alt'] == 1)
             send("cmd newtab")
             wait_for(lambda: len(state()['tabs']) == 2)
-            send("type printf 'second tab history\\\\n%.0s' {1..100}\\n")
+            send("type printf 'second tab history\\\\n%.0s' {1..20100}\\n")
+            wait_for(lambda: state()['tabs'][1]['hist'] == 20000)
             time.sleep(.5)
             send("cmd view 5")
             before = state()
+            assert before['tabs'][1]['hist'] == 20000 and before['tabs'][1]['view'] == 5
             children += [t['pid'] for t in before['tabs']]
             result = subprocess.run([str(exe), "--reload"], env=env, stdin=subprocess.DEVNULL,
                                     capture_output=True, text=True, timeout=40)
