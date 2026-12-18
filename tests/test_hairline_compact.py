@@ -6,6 +6,7 @@ from test_hairline_font import components,solid_blocks
 from hairline_renderer import check_renderer,COMMON
 sys.path.insert(0,str(ROOT/'tools'))
 import gen_hairline_compact as design
+import gen_prince_william as prince
 from gen_hairline import source_glyphs
 
 class HairlineCompactTests(unittest.TestCase):
@@ -58,5 +59,43 @@ class HairlineCompactTests(unittest.TestCase):
     self.assertEqual(g[0x259A][1][y]&g[0x259E][1][y],0)
  @unittest.skipUnless(shutil.which('clang') or shutil.which('cc'),'C compiler required')
  def test_production_renderer_all_common_glyphs(self):check_renderer(self.fonts,design.KEYS)
+
+class PrinceWilliamTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.spec = next(row for row in GEN.FONTS if row[0] == 'P')
+        cls.raw = gzip.decompress((ROOT / cls.spec[2]).read_bytes())
+        cls.omitted = []
+        cls.glyphs = GEN.read_bdf(ROOT / cls.spec[2], 13, 27, omit_overhang=True, omitted=cls.omitted)
+
+    def test_separate_family_same_native_cell(self):
+        self.assertEqual(self.spec[1], 'Prince William')
+        self.assertEqual(self.spec[3:], (13, 27, 1, 0, None, None))
+        self.assertEqual(self.raw, prince.generate_bdf())
+        self.assertIn(b'FONT -Hardcore-Prince William-', self.raw)
+        self.assertIn(b'FAMILY_NAME "Prince William"', self.raw)
+        self.assertFalse(self.omitted)
+
+    def test_edits_leave_other_hairline_glyphs_intact(self):
+        original = GEN.read_bdf(ROOT / 'font/hairline/hairline-13x27.bdf.gz', 13, 27)
+        self.assertEqual(self.glyphs.keys(), original.keys())
+        changes = {}
+        for cp, (advance, rows) in self.glyphs.items():
+            self.assertEqual(advance, 13)
+            before = original[cp][1]
+            if rows != before:
+                changes[chr(cp)] = {y: r << 3 for y, r in enumerate(rows) if r != before[y]}
+        self.assertEqual(changes, prince.ROWS)
+        # Cover the earlier contour review, the hand edits and both cell edges.
+        self.assertEqual(changes['S'][12], 0x0C00)
+        self.assertEqual(changes['s'][8], 0x0F00)
+        self.assertEqual(changes['i'][4], 0x1C00)
+        self.assertEqual(changes['m'][8], 0xB9C0)
+        self.assertEqual(changes['m'][21], 0x4208)
+
+    @unittest.skipUnless(shutil.which('clang') or shutil.which('cc'), 'C compiler required')
+    def test_native_renderer(self):
+        check_renderer({(13, 27): self.glyphs}, 'P', 'Prince William')
+
 
 if __name__=='__main__':unittest.main()

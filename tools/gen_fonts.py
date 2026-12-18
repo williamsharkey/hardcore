@@ -62,10 +62,11 @@ FONTS = [
     ('r', 'Hairline', 'font/hairline/hairline-13x25.bdf.gz', 13, 25, 1, 0, None, None),
     ('s', 'Hairline', 'font/hairline/hairline-13x26.bdf.gz', 13, 26, 1, 0, None, None),
     ('u', 'Hairline', 'font/hairline/hairline-13x27.bdf.gz', 13, 27, 1, 0, None, None),
+    ('P', 'Prince William', 'font/hairline/prince-william-13x27.bdf.gz', 13, 27, 1, 0, None, None),
 ]
 FONT_NOTICES = [
     ('X11 Courier font permission notice', 'font/courier/COPYING'),
-    ('Hairline font copyright and Open Font License', 'font/hairline/OFL.txt'),
+    ('Hairline and Prince William font copyright and Open Font License', 'font/hairline/OFL.txt'),
     ('Terminus font copyright and Open Font License', 'font/terminus/OFL.TXT'),
     ('Tamzen and Tamsyn font permission notices', 'font/tamzen/LICENSE'),
     ('X11 Misc Fixed font public-domain notice', 'font/misc-fixed/COPYING'),

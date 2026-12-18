@@ -48,6 +48,22 @@ Tests compare all common glyphs through the production rasterizer and check
 source coverage, exact BDF bytes, dimensions, ASCII connectivity/stroke weight,
 accent/body alignment, dots, box joins, odd-height blocks and buffer bounds.
 
+## Prince William 13×27
+
+**Settings → Font → Prince William** (`font=P`) selects a separate family.
+It uses the original Hairline 13×27 (`font=u`) as its starting point and
+changes 57 glyphs. The generator applies the reviewed contours and hand
+edits after building the complete font, preserving accented forms, box drawing
+and all metrics. The cap height is 18 pixels, the x-height is 14 and the
+baseline is at row 22. Both families share the [Terminus attribution and
+Open Font License](OFL.txt).
+
+```sh
+python3 tools/gen_prince_william.py
+python3 tools/gen_prince_william.py --check
+python3 tests/test_hairline_compact.py
+```
+
 ## Wider variations of 12×28
 
 The 13×28, 14×28, 15×28, and 16×26 designs are derived from the finished

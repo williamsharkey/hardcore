@@ -1699,6 +1699,7 @@ independent page positions. Menu lists do not scroll.
   | Courier (X11) | 15×24; 20×29 | `C`, `R` |
   | Hairline (Terminus-derived; 13×27 is the default) | 12×26; 12×28; 12×30; 12×32; 12×34; 13×28; 14×28; 15×28; 16×26; 13×25; 13×26; 13×27 | `H`, `h`, `i`, `j`, `k`, `l`, `m`, `n`, `o`, `r`, `s`, `u` |
   | UW ttyp0 | 9×17; 9×18 | `p`, `q` |
+  | Prince William | 13×27 | `P` |
 
   "Scaled" fonts are multiplied by the display scale like Unifont is: each
   pixel is 2×2 on a Retina screen. The 1:1 ones were drawn for the screen's
@@ -1721,6 +1722,9 @@ independent page positions. Menu lists do not scroll.
   Compact 13×25/26/27 cuts (`r`/`s`/`u`) derive directly from Terminus 12×24.
   Select a size in **Settings → Font → Hairline**, or set its key in `config.ini`.
   See the [design notes and glyph proofs](font/hairline/README.md).
+  **Prince William** (`P`) is a separate family with hand-edited contours.
+  It shares Hairline 13×27's cell size and baseline, so switching between
+  them preserves the terminal grid.
 - **theme**: a row per family, with the dark scheme's letter and, for the
   families that have one, the light one's: `h` hardcore (Campbell with an
   amber cursor), `d` Dracula, `m` Monokai, `n` Nord, `g`/`G`
@@ -1937,6 +1941,8 @@ The other fonts are BDFs in `font/`, packed by `tools/gen_fonts.py` into
 - Hairline 12×26/28/30/32/34 and 13×25/26/27/28, 14×28/15×28/16×26 (`font/hairline/`, SIL OFL 1.1), modified Terminus 24
   designs with single-pixel letter strokes and adapted terminal graphics. It uses a distinct family name, retains the original attribution,
   and embeds the complete OFL notice. See its [design and regeneration notes](font/hairline/README.md).
+- Prince William 13×27 (`font/hairline/`, SIL OFL 1.1), derived from Hairline
+  13×27 with its own letter, numeral and symbol bitmaps.
 - Tamzen 8×15 by Suraj N. Kurapati, from Tamsyn by Scott Fial (`font/tamzen/`,
   free to use, copy, modify and distribute).
 - misc-fixed 7×13 from X.Org (`font/misc-fixed/`, public domain).

@@ -81,7 +81,8 @@ FONTS_SRC = font/terminus/ter-u24n.bdf.gz font/terminus/ter-u28n.bdf.gz font/ter
             font/hairline/hairline-12x32.bdf.gz font/hairline/hairline-12x34.bdf.gz \
             font/hairline/hairline-13x28.bdf.gz font/hairline/hairline-14x28.bdf.gz \
             font/hairline/hairline-15x28.bdf.gz font/hairline/hairline-16x26.bdf.gz \
-            font/hairline/hairline-13x25.bdf.gz font/hairline/hairline-13x26.bdf.gz font/hairline/hairline-13x27.bdf.gz font/hairline/OFL.txt
+            font/hairline/hairline-13x25.bdf.gz font/hairline/hairline-13x26.bdf.gz font/hairline/hairline-13x27.bdf.gz \
+            font/hairline/prince-william-13x27.bdf.gz font/hairline/OFL.txt
 
 # One recipe owns both outputs. Apple's make 3.81 does not support grouped
 # targets (&:), which otherwise runs two writers during a parallel build.

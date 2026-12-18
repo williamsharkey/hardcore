@@ -6,7 +6,7 @@ sys.path.insert(0,str(ROOT/'tools'))
 from hairline_review import GROUPS
 COMMON=sorted({ord(c) for group in GROUPS.values() for row in group for c in row})
 
-def check_renderer(fonts,keys):
+def check_renderer(fonts,keys,family="Hairline"):
     source=(ROOT/'hardcore.c').read_text()
     font_struct=re.search(r'typedef struct \{\n    char key;.*?\n\} Font;',source,re.S)[0]
     functions=[re.search(r'^static [^\n]*\b'+name+r'\([^\n]*\) \{.*?^\}',source,re.M|re.S)[0] for name in ('font_record','font_by_key','glyph_bits')]
@@ -21,7 +21,7 @@ int main(int argc,const char **argv){
  const int widths[]={WIDTHS},heights[]={HEIGHTS};
  const int common[]={CODEPOINTS};
  for(int i=0;i<FONT_COUNT;i++){
-  const Font *f=font_by_key(keys[i]);require(f && !strcmp(f->name,"Hairline"),"Hairline registration");
+  const Font *f=font_by_key(keys[i]);require(f && !strcmp(f->name,"FAMILY"),"font family registration");
   for(g_scale=1;g_scale<=3;g_scale++)require(cell_w(f)==widths[i] && cell_h(f)==heights[i],"native device-pixel dimensions");
   for(int ci=0;ci<260;ci++){
    int cp=common[ci];
@@ -38,6 +38,7 @@ require(guarded.pixels[y*SLOT+x]==(lit?255:0),"native raster differs from review
  }
  free((void*)fonts_blob);free((void*)font_blob);return 0;
 }'''.replace('EXPECTED',expected).replace('FONT_COUNT',str(len(fonts))).replace('MAX_HEIGHT',str(max(h for w,h in fonts))).replace('KEYS',keys).replace('WIDTHS',','.join(str(w) for w,h in fonts)).replace('HEIGHTS',','.join(str(h) for w,h in fonts)).replace('CODEPOINTS',','.join(map(str,COMMON)))
+    main=main.replace('FAMILY',family)
     with tempfile.TemporaryDirectory(prefix='hairline-widths-') as directory:
         directory=Path(directory)
         subprocess.run([sys.executable,'tools/gen_fonts.py',str(directory/'fonts.bin'),str(directory/'fonts.inc')],cwd=ROOT,capture_output=True,check=True)

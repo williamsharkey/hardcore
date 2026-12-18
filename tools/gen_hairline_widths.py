@@ -162,14 +162,15 @@ def generate_bdf(width,height):
     return encode_bdf(build_font(width,height),width,height)
 
 
-def encode_bdf(glyphs,width,height,generator="tools/gen_hairline_widths.py"):
+def encode_bdf(glyphs,width,height,generator="tools/gen_hairline_widths.py",*,
+               family="Hairline",description="optically reviewed wider Hairline strikes"):
     ascent=height-5;descent=5
-    props=['FAMILY_NAME "Hairline"','FOUNDRY "Hardcore"','WEIGHT_NAME "Medium"','SLANT "R"','SETWIDTH_NAME "Normal"','ADD_STYLE_NAME ""',
+    props=[f'FAMILY_NAME "{family}"','FOUNDRY "Hardcore"','WEIGHT_NAME "Medium"','SLANT "R"','SETWIDTH_NAME "Normal"','ADD_STYLE_NAME ""',
            'COPYRIGHT "Copyright (C) 2020 Dimitar Toshkov Zhekov"','NOTICE "SIL OFL 1.1; modified from Terminus; see OFL.txt and README.md"',
            f'PIXEL_SIZE {height}',f'POINT_SIZE {height*10}','RESOLUTION_X 72','RESOLUTION_Y 72','SPACING "C"',f'AVERAGE_WIDTH {width*10}',
            'CHARSET_REGISTRY "ISO10646"','CHARSET_ENCODING "1"',f'MIN_SPACE {width}',f'FONT_ASCENT {ascent}',f'FONT_DESCENT {descent}',
            f'CAP_HEIGHT {ascent-4}',f'X_HEIGHT {ascent-8}','DEFAULT_CHAR 65533']
-    lines=['STARTFONT 2.1',f'COMMENT Designed by {generator}; optically reviewed wider Hairline strikes',f'FONT -Hardcore-Hairline-Medium-R-Normal--{height}-{height*10}-72-72-C-{width*10}-ISO10646-1',
+    lines=['STARTFONT 2.1',f'COMMENT Designed by {generator}; {description}',f'FONT -Hardcore-{family}-Medium-R-Normal--{height}-{height*10}-72-72-C-{width*10}-ISO10646-1',
            f'SIZE {height} 72 72',f'FONTBOUNDINGBOX {width} {height} 0 -{descent}',f'STARTPROPERTIES {len(props)}',*props,'ENDPROPERTIES',f'CHARS {len(glyphs)}']
     for cp,(w,rows) in sorted(glyphs.items()):
         assert w==width and len(rows)==height and all(0<=r<1<<width for r in rows),cp
